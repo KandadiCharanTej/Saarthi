@@ -90,3 +90,24 @@ test("invalid AI evidence falls back and an operational blockage deduplicates ta
     assert.equal(execute(rejected.scenario, { action: "runSimulation", event: { type: "approve-plan" } }).result.ok, false);
   } finally { repository.close(); }
 });
+
+test("transient 503 on Gemini retries and recovers within executeSwarm", async () => {
+  const repository = new ScenarioRepository(":memory:");
+  try {
+    const queued = repository.mutate({ id: randomUUID(), signature: "transient-recovery" }, scenario => queueSwarm(scenario, manualTrigger()));
+    assert.ok(queued.result.ok && queued.result.id);
+    const id = queued.result.id;
+    let calls = 0;
+    await executeSwarm(repository, id, async () => {
+      calls++;
+      if (calls === 1) throw Object.assign(new Error("temporary 503"), { status: 503 });
+      return JSON.stringify({ summary: "Recovered Gemini analysis", evidenceIds: [operationId], uncertainty: "Scenario data", holdProposals: [] });
+    });
+    const final = repository.snapshot()!.scenario;
+    const workflow = final.workflows?.find(entry => entry.id === id);
+    assert.equal(workflow?.source, "gemini");
+    const execs = final.executions.filter(entry => entry.workflowId === id);
+    assert.equal(execs.find(entry => entry.agentId === "weather")?.source, "provider");
+    assert.equal(execs.find(entry => entry.agentId === "assessment")?.source, "provider");
+  } finally { repository.close(); }
+});

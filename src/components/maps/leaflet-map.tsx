@@ -20,9 +20,9 @@ const glyphs: Record<LayerId, string> = {
 };
 
 function markerIcon(type: LayerId, selected: boolean, status: string) {
-  const color = status === "Breakdown" ? "#f87171" : layers.find(layer => layer.id === type)?.color;
+  const color = status === "Breakdown" || status === "Blocked" ? "#DC2626" : layers.find(layer => layer.id === type)?.color ?? "#2563EB";
   const small = type === "vehicles" || type === "hospitals";
-  const size = small ? 25 : 30;
+  const size = small ? 26 : 30;
   return L.divIcon({
     className: "map-icon-wrapper", iconSize: [size, size], iconAnchor: [size / 2, size / 2], popupAnchor: [0, -size / 2],
     html: `<span class="map-marker ${small ? "map-marker-small" : ""} ${selected ? "map-marker-selected" : ""}" style="--marker:${color}"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyphs[type]}</svg></span>`,
@@ -37,9 +37,10 @@ function EntityMarker({ entry, selected, onSelect, register, interactive }: { en
       const element = event.target.getElement();
       if (interactive) element?.setAttribute("aria-label", entry.name); else element?.setAttribute("aria-hidden", "true");
     } }}>
-    {interactive && <Popup><strong>{entry.name}</strong><br />{entry.status} · Demonstration<br />{entry.note}</Popup>}
+    {interactive && <Popup><strong>{entry.name}</strong><br />{entry.status} · Simulated overlay<br />{entry.note}</Popup>}
   </Marker>;
 }
+
 function MapMarkers({ entries, selected, onSelect, markers }: {
   entries: MapEntity[]; selected?: string; onSelect: (entry: MapEntity) => void; markers: Map<string, L.Marker>;
 }) {
@@ -52,11 +53,11 @@ function MapMarkers({ entries, selected, onSelect, markers }: {
     const position = map.project(entry.location, zoom);
     const interactive = !targets.some(target => Math.abs(target.x - position.x) < 33 && Math.abs(target.y - position.y) < 33);
     if (interactive) targets.push(position);
-    // Crowded points keep their exact geographic position. The location list provides equivalent targets.
     return <EntityMarker key={`${entry.id}-${interactive}`} entry={entry} selected={entry.id === selected} interactive={interactive} onSelect={() => onSelect(entry)}
       register={entry.type === "vehicles" ? marker => { if (marker) markers.set(entry.id, marker); else markers.delete(entry.id); } : undefined} />;
   });
 }
+
 function Movement({ scenario, follow, markers }: { scenario: Scenario; follow?: string; markers: Map<string, L.Marker> }) {
   const map = useMap();
   useEffect(() => {
@@ -124,21 +125,21 @@ export default function LeafletMap({ entries, onSelect, selectedId, target, rese
   const initialZoom = window.innerWidth < 640 ? 11 : 12;
   return <MapContainer center={mapCenter} zoom={initialZoom} minZoom={5} maxZoom={18} zoomControl scrollWheelZoom={false}
     className={`leaflet-stage${localhost ? "" : " osm-public"}`} attributionControl>
-    <TileLayer url={localhost ? "https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png" : "https://tile.openstreetmap.org/{z}/{x}/{y}.png"} maxZoom={19}
+    <TileLayer url={localhost ? "https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}{r}.png" : "https://tile.openstreetmap.org/{z}/{x}/{y}.png"} maxZoom={19}
       attribution={`${localhost ? '&copy; <a href="https://stadiamaps.com/attribution/">Stadia Maps</a> &copy; <a href="https://openmaptiles.org/">OpenMapTiles</a> ' : ""}&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>`}
       eventHandlers={{ tileerror: onTileError, tileload: onTilesLoad }} />
     <ViewControls target={target} reset={reset} resize={expanded} initialCenter={mapCenter} initialZoom={initialZoom} fit={fit} />
     <Movement scenario={scenario} follow={follow} markers={markers} />
     {entries.filter(entry => entry.type === "coverage").map(entry => <Circle key={entry.id} center={entry.location} radius={entry.radius ?? 1200}
-      pathOptions={{ color: "#38bdf8", weight: 1, dashArray: "3 5", fillOpacity: .07 }}><Popup>{entry.name} · {entry.note}</Popup></Circle>)}
+      pathOptions={{ color: "#2563EB", weight: 1, dashArray: "3 5", fillOpacity: .06 }}><Popup>{entry.name} · {entry.note}</Popup></Circle>)}
     {entries.filter(entry => entry.type === "risk").map(entry => <Polygon key={entry.id} positions={floodShape(entry.location, entry.radius ?? 1300)}
-      pathOptions={{ color: entry.status === "Critical" ? "#f87171" : "#f59e0b", dashArray: "5 5", weight: selectedId === entry.id ? 3 : 1.5, fillOpacity: .19 }}
-      eventHandlers={{ click: () => onSelect(entry) }}><Popup><strong>{entry.name}</strong><br />Simulated risk zone<br />{entry.note}</Popup></Polygon>)}
+      pathOptions={{ color: entry.status === "Critical" ? "#DC2626" : "#EA580C", dashArray: "5 5", weight: selectedId === entry.id ? 3 : 1.5, fillOpacity: .16 }}
+      eventHandlers={{ click: () => onSelect(entry) }}><Popup><strong>{entry.name}</strong><br />Simulated affected area<br />{entry.note}</Popup></Polygon>)}
     {entries.filter(entry => entry.type === "incidents").map(entry => <Circle key={entry.id} center={entry.location} radius={entry.status === "Critical" ? 1200 : 650}
-      pathOptions={{ color: entry.status === "Critical" ? "#ef4444" : "#f59e0b", opacity: .7, weight: 1.5, fillOpacity: .1, dashArray: "4 6" }}
+      pathOptions={{ color: entry.status === "Critical" ? "#DC2626" : "#B45309", opacity: .75, weight: 1.5, fillOpacity: .08, dashArray: "4 6" }}
       eventHandlers={{ click: () => onSelect(entry) }} />)}
     {entries.filter(entry => entry.path).map(entry => <Polyline key={entry.id} positions={entry.path!}
-      pathOptions={{ color: routeColors[entry.status as keyof typeof routeColors], dashArray: entry.status === "Original" ? undefined : "7 7", opacity: selectedId === entry.id ? 1 : .83, weight: selectedId === entry.id ? 5 : 3 }}
+      pathOptions={{ color: routeColors[entry.status as keyof typeof routeColors], dashArray: entry.status === "Original" ? undefined : "7 7", opacity: selectedId === entry.id ? 1 : .85, weight: selectedId === entry.id ? 5 : 3.5 }}
       eventHandlers={{ click: () => onSelect(entry) }}><Popup><strong>{entry.name}</strong><br />{entry.status} · {entry.source}<br />{entry.note}</Popup></Polyline>)}
     <MapMarkers entries={entries.filter(entry => entry.type !== "risk" && entry.type !== "routes" && entry.type !== "coverage")} selected={selectedId} onSelect={onSelect} markers={markers} />
   </MapContainer>;

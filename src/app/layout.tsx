@@ -6,8 +6,8 @@ import "./globals.css";
 import { Shell } from "@/components/layout/shell";
 
 export const metadata: Metadata = {
-  title: { default: "ReliefSwarm AI · Emergency Command Centre", template: "%s · ReliefSwarm AI" },
-  description: "Intelligent Coordination. Faster Relief. Emergency operations and logistics for the SafeReach exercise.",
+  title: { default: "Saarthi · Guiding Relief Through Uncertainty", template: "%s · Saarthi" },
+  description: "Saarthi — Autonomous Emergency Response & Logistics Platform. Guiding relief through uncertainty.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

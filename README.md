@@ -1,159 +1,170 @@
-# ReliefSwarm AI
+# Saarthi
 
-Intelligent Coordination. Faster Relief.
+**Guiding relief through uncertainty.**  
+*Autonomous Emergency Response & Supply Chain Logistics Platform.*
 
-ReliefSwarm AI is an emergency operations and relief logistics workspace. The demonstration uses the fictional Hyderabad flood exercise **Operation SafeReach**.
+[![Next.js 16](https://img.shields.io/badge/Next.js-16-172033?style=flat-square&logo=next.js)](https://nextjs.org/)
+[![Google Gemini](https://img.shields.io/badge/Google%20Gemini-3.1%20Flash%20Lite-2563EB?style=flat-square&logo=google-gemini)](https://ai.google.dev/)
+[![Google Cloud Run](https://img.shields.io/badge/Google%20Cloud%20Run-Ready-15803D?style=flat-square&logo=google-cloud)](https://cloud.google.com/run)
+[![SQLite](https://img.shields.io/badge/SQLite-Transactional-0369A1?style=flat-square)](https://nodejs.org/api/sqlite.html)
 
-Built by **Kandadi Charan Tej** for **PromptWars × NIAT-Aurora**. The chosen challenge is **Autonomous Emergency Response & Supply Chain Logistics Swarm**. The system coordinates essential supplies during emergencies through weather and vehicle monitoring, supplier discovery, route selection, and collaborative relief-order planning.
+**Saarthi** is an AI-powered emergency operations and disaster supply-chain platform built by **Kandadi Charan Tej** for **PromptWars × NIAT-Aurora** (*Autonomous Emergency Response & Supply Chain Logistics Swarm*).
 
-During a disruption, shortages, blocked roads, and changing vehicle availability make a previously viable plan obsolete. ReliefSwarm joins those signals in one operator workspace. Specialist agents exchange evidence, deterministic services verify capacity and stock, and an operator approves proposed orders and diversions.
+Inspired by Krishna's role as Arjuna's charioteer (*Saarthi*) in the Mahabharata—symbolising calm guidance, strategic clarity, and coordination under uncertainty—Saarthi guides emergency responders through every stage of a crisis: assessing impact, ranking camp requirements, locating warehouse stock, matching delivery vehicles, evaluating road corridors, and autonomously replanning when roads flood or vehicles break down, while keeping final approval firmly with the human operator.
 
-## Architecture
+The built-in demonstration uses the fictional Hyderabad flood exercise **Operation SafeReach** (`INC-2401`).
+
+---
+
+## Why Saarthi Stands Out
+
+- **Guided 7-Stage Operational Workflow:** Connects *Emergency → Requirements → Response Planning → Review → Approval → Delivery → Completion* in one cohesive light-theme workspace instead of disconnected admin tables.
+- **Seven Collaborative AI Specialists + Validator:** Weather Analyst, Emergency Analyst, Demand Planner, Supply Finder, Fleet Coordinator, Route Planner, Relief Coordinator, and Plan Validator pass persisted structured handovers (`AgentMessage`) with bounded Gemini contextual analysis and strict deterministic validation.
+- **Zero-Hallucination Guardrails:** Gemini reviews bounded tool facts and can flag proposals (`holdProposals`), while deterministic services exclusively compute quantities, stock reservations, vehicle payload limits, and route geometry.
+- **Autonomous Disruption Replanning:** Blocking a road, disabling a warehouse, or reporting a vehicle breakdown freezes simulated GPS, flags impacted shipments (`Replanning required`), triggers targeted AI reassessment (`route` + `logistics`), and presents a **Before & After Plan Comparison** for human approval.
+- **What-If Impact Preview:** Operators can test disruptions against an isolated scenario clone without modifying live operational records.
+- **Transparent Live vs. Simulated Data:** Clearly distinguishes live external APIs (Open-Meteo, OSRM, Google Gemini, OpenStreetMap/Stadia) from simulated exercise data (incidents, inventory, GPS playback, road closures).
+
+---
+
+## System Architecture
 
 ```mermaid
 flowchart LR
-    Browser["Next.js operator workspace"] --> API["Validated operations API"]
-    API --> DB["SQLite scenario, orders, audit"]
-    API --> Tools["Demand, inventory, fleet, routing"]
-    Weather["Open-Meteo forecast models"] --> Tools
-    Routes["OSRM road geometry"] --> Tools
-    Tools --> Swarm["Swarm workflow"]
-    Swarm <--> Gemini["Gemini contextual review"]
-    Swarm --> Validate["Deterministic constraint validation"]
-    Validate --> Approval["Operator approval"]
-    Approval --> API
+    UI["Saarthi Light-Theme UI<br/>(Next.js 16 · Leaflet · Recharts)"] <-->|"ETag · If-Match · Idempotency-Key"| API["Validated Operations & Intelligence APIs"]
+    API <--> DB["Transactional SQLite<br/>(Revisions · Reservations · Audit Log)"]
+    API --> DET["Deterministic Planning Engines<br/>(Demand · Stock · Fleet · Dijkstra Routing)"]
+    API --> OWM["Open-Meteo Weather API (Live + Cache)"]
+    API --> OSRM["OSRM Road Geometry (Live + Fallback)"]
+    DET --> SWARM["7-Specialist AI Pipeline"]
+    SWARM <--> GEM["Google Gemini SDK (@google/genai)"]
+    SWARM --> VAL["Plan Validator & Constraint Checks"]
+    VAL -->|"Pending approval"| OP["Human Operator Approval & Dispatch"]
 ```
 
-The interface uses Next.js, React, TypeScript, Tailwind, Radix primitives, Zustand, Leaflet, and Recharts. The server uses Node.js SQLite, Zod, and the official Google Gen AI SDK. Gemini reviews compact tool outputs, contributes decision summaries, and can flag proposals for extra review. Cloud Run packages the full-stack service, and Secret Manager can supply its Gemini key at runtime.
+### Multi-Agent Collaboration Pipeline
 
-**Agent handover:** Weather Intelligence assesses recorded conditions. Disaster Assessment relates the conditions to affected regions. Demand Prioritisation ranks needs. Supplier Intelligence reviews available stock and alternatives. Fleet Allocation verifies capacity and availability. Route Intelligence checks corridors and closures. Logistics Coordination consolidates proposals. The orchestrator revalidates the final plan and queues it for operator approval.
+```mermaid
+flowchart LR
+    W["1. Weather Analyst<br/>(weather)"] --> A["2. Emergency Analyst<br/>(assessment)"]
+    A --> D["3. Demand Planner<br/>(demand)"]
+    D --> S["4. Supply Finder<br/>(supplier)"]
+    S --> F["5. Fleet Coordinator<br/>(fleet)"]
+    A --> R["6. Route Planner<br/>(route)"]
+    F --> R
+    S --> L["7. Relief Coordinator<br/>(logistics)"]
+    R --> L
+    L --> O["8. Plan Validator<br/>(orchestrator)"]
+    O -->|"Validated proposals"| H["Response Plans Queue"]
+```
 
-### Problem-statement traceability
+---
+
+## Navigation & Workspaces
+
+| Group | Workspace | Route | Purpose |
+| --- | --- | --- | --- |
+| **Overview** | Operations Overview | `/` | Map-first situational view, 7-stage progress bar, urgent shortages, and next recommended action |
+| **Emergency Response** | Active Emergencies | `/emergencies` | Incident register and 5-tab per-emergency workspace (*Situation, Requirements, Response Plan, Deliveries, Activity*) |
+| **Emergency Response** | Response Plans | `/plans` | Plain-English AI delivery proposals, human approvals, vehicle assignment, dispatch, and delivery completion |
+| **Logistics** | Relief Requests | `/requests` | Camp supply requirements, allocated vs. missing quantities, urgency scores, and AI allocation |
+| **Logistics** | Suppliers & Inventory | `/suppliers` | Warehouse directory, total/reserved/available/low stock breakdown, and atomic stock adjustments |
+| **Logistics** | Fleet & Deliveries | `/fleet` | Vehicle capacities, cargo orders, simulated GPS playback (`1×–120×`), and live tracking map |
+| **Logistics** | Routes & Map | `/routes` | Interactive GIS layers, OSRM/simulated corridor calculation, and route restrictions |
+| **Intelligence** | AI Coordination | `/ai` | 7-specialist collaborative pipeline, plain-English discoveries, and expandable technical handovers |
+| **Intelligence** | Crisis Simulator | `/simulator` | Interactive disruption testing, what-if previews, and before/after replanning approval |
+| **Intelligence** | Reports & Activity | `/reports` | Supply vs. demand charts, delivery performance, alert log, and chronological audit trail |
+| **System** | Help & Guide | `/help` | Searchable plain-English FAQ, page-by-page user guide, and feature directory |
+| **System** | Settings | `/settings` | Active emergency switcher, display preferences, integration health, and **Reset Demo** |
+
+---
+
+## Live vs. Simulated Data
+
+| Component | Source | Behaviour |
+| --- | --- | --- |
+| **Google Gemini** | Live (`@google/genai`, `gemini-3.1-flash-lite`) | Contextual specialist review & what-if tradeoff explanations when `GEMINI_API_KEY` is configured; deterministic fallback on timeout/unavailability |
+| **Weather Data** | Live ([Open-Meteo API](https://open-meteo.com/)) | Current temperature, rain rate, wind, and 24-hour forecast with 5-minute in-memory caching and risk-escalation triggers |
+| **Road Routing** | Live ([OSRM](https://routing.openstreetmap.de/about.html)) + Fallback | Real road geometry checked against active closures; falls back to Dijkstra shortest-path search on a simulated Hyderabad graph |
+| **Map Basemap** | Live (Stadia Maps / OpenStreetMap) | Light GIS basemap tiles (`alidade_smooth` on localhost, standard OSM tiles in deployment) |
+| **Operational Persistence** | Live (`node:sqlite`) | Transactional SQLite database with revision checks (`If-Match`), idempotency keys, and single-issue stock deduction |
+| **Scenario & Telemetry** | **Simulated Exercise** | Operation SafeReach incidents, camp occupancies, warehouse stock, road closures, vehicle GPS movement, and dispatches are simulated |
+
+---
+
+## Problem-Statement Traceability
 
 | Requirement | Implementation | Verification |
 | --- | --- | --- |
-| Weather monitoring | [Weather service](src/server/services/weather.ts), [weather panel](src/components/workspaces/weather-panel.tsx), [swarm](src/server/services/swarm.ts) | [Provider and risk tests](tests/adaptation.test.ts) |
-| Vehicle monitoring | [Tracking](src/lib/tracking.ts), [GPS panel](src/components/workspaces/gps-panel.tsx), [map](src/components/maps/leaflet-map.tsx) | [GPS tests](tests/adaptation.test.ts) |
-| Supply identification | [Planning](src/lib/planning.ts), [inventory and request metrics](src/lib/operations.ts) | [Allocation tests](tests/operations.test.ts) |
-| Route planning | [OSRM adapter](src/server/services/external-routing.ts), [routing graph](src/lib/routing.ts) | [Provider and closure tests](tests/adaptation.test.ts), [route tests](tests/operations.test.ts) |
-| Autonomous relief coordination | [Coordination](src/server/services/coordination.ts), [orders](src/server/services/orders.ts), [simulation](src/lib/simulation.ts) | [Order lifecycle and replanning tests](tests/operations.test.ts) |
-| Multi-agent collaboration | [Specialists](src/server/services/swarm-agents.ts), [orchestrator](src/server/services/swarm.ts), [monitor](src/components/workspaces/swarm.tsx) | [Workflow, Gemini and review tests](tests/swarm.test.ts) |
+| Weather monitoring | [weather.ts](src/server/services/weather.ts), [weather-panel.tsx](src/components/workspaces/weather-panel.tsx), [swarm.ts](src/server/services/swarm.ts) | [adaptation.test.ts](tests/adaptation.test.ts) |
+| Vehicle location monitoring | [tracking.ts](src/lib/tracking.ts), [gps-panel.tsx](src/components/workspaces/gps-panel.tsx), [leaflet-map.tsx](src/components/maps/leaflet-map.tsx) | [adaptation.test.ts](tests/adaptation.test.ts) |
+| Supply identification | [planning.ts](src/lib/planning.ts), [operations.ts](src/lib/operations.ts), [suppliers.tsx](src/components/workspaces/suppliers.tsx) | [operations.test.ts](tests/operations.test.ts) |
+| Delivery routing | [external-routing.ts](src/server/services/external-routing.ts), [routing.ts](src/lib/routing.ts), [map-workspaces.tsx](src/components/workspaces/map-workspaces.tsx) | [adaptation.test.ts](tests/adaptation.test.ts), [operations.test.ts](tests/operations.test.ts) |
+| Autonomous relief coordination | [coordination.ts](src/server/services/coordination.ts), [orders.ts](src/server/services/orders.ts), [simulation.ts](src/lib/simulation.ts) | [operations.test.ts](tests/operations.test.ts) |
+| Multi-agent collaboration | [swarm-agents.ts](src/server/services/swarm-agents.ts), [swarm.ts](src/server/services/swarm.ts), [swarm.tsx](src/components/workspaces/swarm.tsx) | [swarm.test.ts](tests/swarm.test.ts) |
 
-## Run locally
+---
 
-Use Node.js 24 or later.
+## Quick Start (Local Development)
+
+Requires **Node.js 24+** (`node:sqlite`).
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open [the local Command Centre](http://127.0.0.1:3000). Basemap tiles use Stadia Maps and OpenStreetMap data. Stadia serves localhost without credentials and uses domain registration for deployed websites. [Stadia Maps authentication](https://docs.stadiamaps.com/authentication/)
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000). The SQLite database auto-migrates and seeds on first start (override path with `RELIEFSWARM_DB_PATH`).
+
+Optional `.env.local` settings (see [.env.example](.env.example)):
+- `GEMINI_API_KEY` — Enables live Gemini contextual review (`GEMINI_MODEL` defaults to `gemini-3.1-flash-lite`, `GEMINI_TIMEOUT_MS` defaults to `12000`).
+- `PUBLIC_DEMO=1` — Isolates each browser session in an expiring in-memory SQLite instance with rate limits.
+
+### Quality & Test Commands
 
 ```sh
-npm run typecheck
-npm run lint
-npm test
-npm run build
+npm run typecheck   # TypeScript strict check
+npm run lint        # ESLint (Next.js + React + TypeScript rules)
+npm test            # 23 automated unit & integration tests
+npm run build       # Production Next.js standalone build
 ```
 
-## Demonstration workflow
+---
 
-1. Review the active emergency and inspect map layers.
-2. Add a relief request, inspect its priority score, then plan allocations from the request or the AI Swarm Centre.
-3. Review a proposed order and approve it to reserve stock, then assign a suitable vehicle.
-4. Confirm simulated dispatch. This issues reserved stock once. Delivery updates demand fulfilment and releases the fleet assignment.
-5. In Crisis Simulation, block the assigned corridor, calculate a feasible diversion, approve it, and continue the shipment.
+## Three-Minute Judge Demonstration
 
-The app automatically migrates and seeds a local SQLite database. `npm run db:seed` initialises or checks it explicitly. Set `RELIEFSWARM_DB_PATH` to choose another file. Runtime databases are ignored by Git. Normal local mode shares an exercise between clients. Public demo mode isolates each browser in an expiring SQLite session. Settings restores its exercise seed after confirmation.
+1. **Operations Overview (`/`):** Show the light-theme map-first workspace, **7-Stage Workflow Stepper**, and **Current Situation & Next Action** panel (or click **Start Guided Demo**).
+2. **AI Coordination (`/ai`):** Click **Generate Plan** (or **Run AI Coordination**) to watch the 7 specialists execute sequentially and inspect a specialist's discoveries and uncertainty.
+3. **Response Plans (`/plans`) & Fleet (`/fleet`):** Approve a proposed order (reserves stock), assign a compatible vehicle, click **Confirm simulated dispatch** (issues stock once), and start **Simulated GPS tracking** at `60×` on `/fleet`.
+4. **Crisis Simulator (`/simulator`):** Select **A road becomes blocked** on the active route, watch autonomous replanning freeze GPS and produce a **Before & After Plan Comparison**, then click **Approve Revised Plan**.
+5. **Completion (`/plans` & `/reports`):** Click **Confirm delivery** to complete the shipment and update camp fulfilment and the audit log.
 
-## Backend and Stage 3 integration
+---
 
-- `src/types/operations.ts` defines the shared records and simulation event types.
-- `src/store/operations.ts` loads versioned server snapshots and synchronises visible sessions with conditional requests.
-- `src/server/db` defines SQLite migrations, transactions, and the demonstration seed. SQLite foreign keys, quantity checks, and a unique active-vehicle index protect operational records.
-- `src/server/services` applies order transitions, inventory controls, coordination, and operational auditing.
-- `src/lib/operations.ts` derives stock levels, allocation progress, and analytics from operational records.
-- `src/lib/planning.ts` ranks requests, suppliers, and vehicles. It allocates demand greedily against stock, payload, road access, and deadlines. Proposals require approval before stock is reserved.
-- `src/lib/routing.ts` runs Dijkstra search on a simulated Hyderabad road graph and checks active closures. Distances represent graph segments, with separate straight-line estimates in recommendation views.
-- `src/lib/agents.ts` defines the agent provider contract and the deterministic demonstration workflow.
-- `src/lib/integrations.ts` defines the weather, assessment, routing, and fleet position interfaces.
-- `src/lib/simulation.ts` applies exercise events, flags impacted orders, and prepares reviewable diversions and replacement vehicle assignments.
-- `/api/status` exposes server configuration flags. Optional server environment placeholders are in `.env.example`.
+## Google Cloud Run Deployment
 
-The `/api/operations` namespace serves the versioned scenario, entity collections, dashboard, demand assessment, supplier and fleet recommendations, allocation previews, route generation, simulation, and workflow creation. Mutations validate input, accept an optional `Idempotency-Key` UUID, and can reject stale revisions with `If-Match: "scenario-<revision>"`.
-
-## Run the swarm
-
-Open AI Swarm Centre, select an emergency, and run the swarm. Seven specialists exchange persisted handovers. The orchestrator revalidates stock, demand, vehicle assignments, and routes, and submits eligible proposals for human review. Exercise road closures trigger Route Intelligence and Logistics Coordination automatically. Operators approve or reject deliveries in Relief Operations and diversions in Crisis Simulation.
-
-For Gemini mode, set `GEMINI_API_KEY` in `.env.local` and restart the app. `GEMINI_MODEL` defaults to `gemini-3.1-flash-lite`. `GEMINI_TIMEOUT_MS` defaults to 12000. The key stays on the server. Missing credentials and provider failures use a clearly labelled deterministic execution path. The model reviews tool facts and can flag existing candidates for review. Deterministic services control quantities, route geometry, and all database changes.
-
-The local server processes queued runs after responding to API requests. A server interruption can leave an unfinished run, which an operator can cancel and restart. Incidents, closures, telemetry, and dispatch are exercise records.
-
-## Live data and exercise playback
-
-The Command Centre and Disaster Intelligence show Open-Meteo forecast-model data alongside the fictional scenario. Weather readings are cached in server memory. The optional weather thresholds in the environment example adjust application-estimated risk. Risk transitions trigger targeted swarm reviews.
-
-Route Intelligence requests OSRM road geometry from the FOSSGIS service by default. Set OSRM_BASE_URL to use another compatible service. The app caches requests, checks route geometry against simulated closures, and labels the simulated-network fallback. [OSRM service and usage policy](https://routing.openstreetmap.de/about.html)
-
-Select **Start Guided Demo** on the Command Centre. Run the swarm, review its proposals, approve and dispatch, block the assigned corridor, wait for the targeted review, then approve the diversion and confirm receipt. Use **Crisis Simulation** to adjust GPS playback speed, pause, or preview a disruption before applying it. Preview calculations use a separate snapshot.
-
-Use `GET` and `PATCH /api/operations/planning-config` to read or update planning rates and priority weights. Use `POST /api/operations/inventory/<supplier>/adjust` with a resource and a signed delta for atomic stock adjustments.
-
-Local development needs no credentials. `GEMINI_API_KEY` enables Gemini, `GEMINI_MODEL` selects the model, and the environment example documents the optional timeouts, thresholds and provider settings. Operational records from Stage 1 browser storage remain separate from the seeded SQLite database.
-
-## Security, accessibility, and performance
-
-- Server-only API credentials, bounded JSON parsing, Zod schemas, request-origin checks, revision checks, SQLite transactions, and idempotency protect exercise mutations. Public browser sessions have per-session mutation and analysis budgets, a process-wide Gemini budget, and no access to shared planning administration. The simulator performs no external ordering or dispatch.
-- Controls expose descriptive names and visible focus. Dialogs manage focus through Radix. Weather and statuses use text labels, charts include summaries, and the map provides a keyboard-accessible location list. GPS updates respect reduced-motion preferences.
-- Leaflet loads on demand. A shared simulation clock animates positions without high-frequency writes. Conditional polling, provider caches and lightweight routing keep repeat operations bounded. External service availability affects timing.
-- Run `npm test` for reservation, capacity, state transitions, fallback, replanning, GPS, provider contracts, and HTTP guard coverage. Run `npm run typecheck`, `npm run lint`, and `npm run build` before deployment.
-- Final local checks passed 19 automated tests with zero failures or skips. Node reported 89.20% line coverage for the TypeScript files loaded by these tests. A Chromium smoke test against the Docker production container completed guided dispatch, road closure, diversion approval, delivery, and reset. Independent public sessions and rejection of oversized, foreign-origin, and administrative mutations were separately verified. Axe found no violations in the tested tags across 13 desktop screens, six mobile screens, and the guided dialog. This was an automated accessibility check.
-
-## Google Cloud Run
-
-Deploy only after confirming the actual project, billing, and permissions with the project owner. The container uses Node.js 24 and Next.js standalone output. It binds to `0.0.0.0` on Cloud Run's injected `PORT`. `/api/health` checks the SQLite runtime. Public sessions live in one instance's memory and expire after one hour of inactivity. Cold starts, revision replacement, and process termination can erase them. Deploy with one maximum instance for this demonstration, and use instance-based CPU so after-response swarm jobs can finish.
-
-To check the container locally:
+Saarthi ships with a multi-stage [Dockerfile](Dockerfile) (`node:24-bookworm-slim`, Next.js standalone output, `PORT=8080`, `PUBLIC_DEMO=1`) and `/api/health` readiness check. Note: existing repository, package name, and Cloud Run resource names are retained to preserve deployment compatibility.
 
 ```sh
+# Local container verification
 docker build -t reliefswarm .
 docker run --rm -p 127.0.0.1:8080:8080 reliefswarm
 ```
 
-From the project directory, with an approved project and the Google Cloud CLI installed:
-
 ```bash
-gcloud auth login
-gcloud config set project YOUR_PROJECT_ID
-gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com
+# Deploy to Google Cloud Run (confirm project & billing first)
 gcloud run deploy reliefswarm --source . --region asia-south1 \
   --allow-unauthenticated --max-instances 1 --memory 512Mi --timeout 120 \
   --no-cpu-throttling --set-env-vars PUBLIC_DEMO=1 --port 8080
-gcloud run services describe reliefswarm --region asia-south1 --format="value(status.url)"
 ```
 
-For Gemini, place the value in an approved Secret Manager secret. Grant the Cloud Run runtime identity access to that secret only, then attach it at runtime. Use the actual runtime identity shown by the first command. Keep the key file outside the repo and container build context.
+Attach `GEMINI_API_KEY` securely via Google Cloud Secret Manager (`--update-secrets GEMINI_API_KEY=reliefswarm-gemini:latest`).
 
-```bash
-gcloud run services describe reliefswarm --region asia-south1 \
-  --format="value(spec.template.spec.serviceAccountName)"
-gcloud services enable secretmanager.googleapis.com
-gcloud secrets create reliefswarm-gemini --replication-policy automatic
-gcloud secrets versions add reliefswarm-gemini --data-file /secure/path/gemini-key.txt
-gcloud secrets add-iam-policy-binding reliefswarm-gemini \
-  --member serviceAccount:YOUR_RUNTIME_SERVICE_ACCOUNT --role roles/secretmanager.secretAccessor
-gcloud run services update reliefswarm --region asia-south1 \
-  --update-secrets GEMINI_API_KEY=reliefswarm-gemini:latest
-```
+---
 
-For public verification, open the returned URL in a private browser, check `/api/health` and `/api/status`, and complete the guided demo. Open a second private browser context and confirm it receives a separate scenario. Use a configured basemap provider for sustained traffic beyond the small exercise. [Cloud Run source deployment](https://docs.cloud.google.com/run/docs/deploying-source-code) · [Container contract](https://docs.cloud.google.com/run/docs/container-contract) · [OpenStreetMap tile policy](https://operations.osmfoundation.org/policies/tiles/)
+## Documentation Index
 
-## Limitations and roadmap
-
-The incident, resources, road restrictions, GPS, and dispatch are fictional. Weather is forecast-model data. OSRM supplies road estimates when available, with clearly labeled simulated routing as fallback. Public exercises have ephemeral state and no production operator accounts. A production rollout would require authenticated roles, durable storage, verified incident and road feeds, authorised vehicle telemetry, and field validation.
-
-See [submission materials](SUBMISSION.md) for the developer’s LinkedIn draft, pitch, and judge questions.
-
-Operational overlays, weather, vehicle positions, route estimates, agent outputs, and dispatch are simulated. The basemap provides geographic context for the exercise.
+- [FEATURE_GUIDE.md](FEATURE_GUIDE.md) — Plain-English explanation of every page, button, dropdown, filter, and control.
+- [WORKFLOW_GUIDE.md](WORKFLOW_GUIDE.md) — Beginner-friendly 16-step walkthrough, system diagrams, and 3-minute demo script.
+- [JUDGE_AUDIT.md](JUDGE_AUDIT.md) — Strict seven-parameter readiness audit, traceability matrix, test results, and limitations.
+- [SUBMISSION.md](SUBMISSION.md) — Brand pitch, LinkedIn post draft, and judge Q&A.

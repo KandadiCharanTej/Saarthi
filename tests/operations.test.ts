@@ -8,6 +8,7 @@ import { orderWeight, requestLevels, stockLevels } from "@/lib/operations";
 import { assessDemand, optimise, rankSuppliers, rankVehicles } from "@/lib/planning";
 import { bestRoute, candidateRoutes, findPaths, routeFeasible, segmentId } from "@/lib/routing";
 import { simulate } from "@/lib/simulation";
+import { getOperationWorkflow } from "@/lib/workflow-stage";
 import { operationId } from "@/data/scenario";
 import { ScenarioRepository } from "@/server/db/repository";
 import { seedScenario } from "@/server/db/seed";
@@ -220,4 +221,54 @@ test("persistent end-to-end coordination, blocked shipment, diversion approval, 
     for (const suffix of ["", "-shm", "-wal"]) rmSync(file + suffix, { force: true });
     rmdirSync(directory);
   }
+});
+
+test("7-stage workflow summary tracks emergency progression and blocks duplicate coordination", () => {
+  const seeded = seedScenario();
+  const baseWorkflow = getOperationWorkflow(seeded, operationId);
+  assert.equal(baseWorkflow.stages.length, 7);
+  assert.equal(baseWorkflow.currentStage.key, "approval");
+
+  const emptyIncident = step(seeded, {
+    action: "saveIncident",
+    value: {
+      name: "Stage 2 Test", type: "Flood", severity: "High", status: "Responding",
+      location: [17.4, 78.5], regionIds: ["REG-01"], population: 500, weather: "", risk: "", infrastructure: "", recommendation: "",
+    },
+  });
+  assert.equal(getOperationWorkflow(emptyIncident.scenario, emptyIncident.id).currentStage.key, "requirements");
+
+  const withReq = step(emptyIncident.scenario, {
+    action: "saveRequest",
+    value: { incidentId: emptyIncident.id, campId: "CAMP-01", priority: "Critical", items: [{ resource: "water", quantity: 100 }] },
+  });
+  assert.equal(getOperationWorkflow(withReq.scenario, emptyIncident.id).currentStage.key, "planning");
+
+  const coordinated = step(withReq.scenario, { action: "runCoordination", incidentId: emptyIncident.id, requestId: withReq.id });
+  assert.equal(getOperationWorkflow(coordinated.scenario, emptyIncident.id).currentStage.key, "approval");
+
+  const duplicate = execute(coordinated.scenario, { action: "runCoordination", incidentId: emptyIncident.id, requestId: withReq.id });
+  assert.equal(duplicate.result.ok, false);
+});
+
+test("unreachable replan marks affected orders Blocked safely without mutating stock", () => {
+  const created = request(seedScenario(), 300);
+  const pending = draft(created.scenario, created.id, 300, "SUP-02");
+  const approved = change(pending.scenario, pending.id, "Approved");
+  const assigned = change(approved.scenario, pending.id, "Assigned", "RS-005");
+  const dispatched = change(assigned.scenario, pending.id, "Dispatched");
+  const stockBefore = stockLevels(dispatched.scenario, "SUP-02", "water").total;
+
+  const closedCamp = {
+    ...dispatched.scenario,
+    camps: dispatched.scenario.camps.map(camp => camp.id === "CAMP-01" ? { ...camp, access: "Closed" as const } : camp),
+    orders: dispatched.scenario.orders.map(order => order.id === pending.id ? { ...order, status: "Replanning required" as const } : order),
+  };
+  const failedReplan = execute(closedCamp, { action: "runSimulation", event: { type: "replan" } });
+  assert.equal(failedReplan.result.ok, true);
+  assert.match(failedReplan.result.message, /No feasible revised delivery/);
+  assert.equal(failedReplan.scenario.orders.find(o => o.id === pending.id)?.status, "Blocked");
+  assert.equal(failedReplan.scenario.comparison, undefined);
+  assert.equal(stockLevels(failedReplan.scenario, "SUP-02", "water").total, stockBefore);
+  assert.ok(failedReplan.scenario.alerts.some(alert => alert.title === "No feasible revised delivery"));
 });

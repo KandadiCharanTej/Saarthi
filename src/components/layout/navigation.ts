@@ -1,26 +1,55 @@
-import { Activity, Bell, Boxes, ChartNoAxesCombined, CloudRain, Crosshair, FlaskConical, GitBranch, ListChecks, Map, PackageCheck, Settings2, Truck, Workflow } from "lucide-react";
+import { Activity, AlertTriangle, BarChart3, Boxes, ClipboardCheck, Crosshair, FlaskConical, HelpCircle, ListChecks, Map, Settings2, Truck, Workflow } from "lucide-react";
 
 export const navigation = [
-  { title: "Command", items: [
-    { label: "Command Centre", path: "/", icon: Activity },
-    { label: "Disaster Intelligence", path: "/disasters", icon: CloudRain },
-    { label: "Operations Map", path: "/map", icon: Map },
-    { label: "Crisis Simulation", path: "/simulation", icon: FlaskConical },
-  ] },
-  { title: "Logistics", items: [
-    { label: "Demand Management", path: "/demand", icon: ListChecks },
-    { label: "Suppliers & Inventory", path: "/suppliers", icon: Boxes },
-    { label: "Fleet Management", path: "/fleet", icon: Truck },
-    { label: "Route Intelligence", path: "/routes", icon: GitBranch },
-    { label: "Relief Operations", path: "/operations", icon: PackageCheck },
-  ] },
-  { title: "Intelligence", items: [
-    { label: "AI Swarm Centre", path: "/swarm", icon: Workflow },
-    { label: "Analytics", path: "/analytics", icon: ChartNoAxesCombined },
-    { label: "Alerts & Notifications", path: "/alerts", icon: Bell },
-  ] },
-  { title: "System", items: [{ label: "Settings", path: "/settings", icon: Settings2 }] },
+  {
+    title: "Overview",
+    items: [
+      { label: "Operations Overview", path: "/", icon: Activity },
+    ],
+  },
+  {
+    title: "Emergency Response",
+    items: [
+      { label: "Active Emergencies", path: "/emergencies", icon: AlertTriangle },
+      { label: "Response Plans", path: "/plans", icon: ClipboardCheck },
+    ],
+  },
+  {
+    title: "Logistics",
+    items: [
+      { label: "Relief Requests", path: "/requests", icon: ListChecks },
+      { label: "Suppliers & Inventory", path: "/suppliers", icon: Boxes },
+      { label: "Fleet & Deliveries", path: "/fleet", icon: Truck },
+      { label: "Routes & Map", path: "/routes", icon: Map },
+    ],
+  },
+  {
+    title: "Intelligence",
+    items: [
+      { label: "AI Coordination", path: "/ai", icon: Workflow },
+      { label: "Crisis Simulator", path: "/simulator", icon: FlaskConical },
+      { label: "Reports & Activity", path: "/reports", icon: BarChart3 },
+    ],
+  },
+  {
+    title: "System",
+    items: [
+      { label: "Help & Guide", path: "/help", icon: HelpCircle },
+      { label: "Settings", path: "/settings", icon: Settings2 },
+    ],
+  },
 ];
 
 export const workspaceLinks = navigation.flatMap(group => group.items);
 export const OperationIcon = Crosshair;
+
+export const legacyPathLabels: Record<string, string> = {
+  "/disasters": "Active Emergencies",
+  "/operations": "Response Plans",
+  "/demand": "Relief Requests",
+  "/map": "Routes & Map",
+  "/swarm": "AI Coordination",
+  "/simulation": "Crisis Simulator",
+  "/analytics": "Reports & Activity",
+  "/alerts": "Reports & Activity",
+};

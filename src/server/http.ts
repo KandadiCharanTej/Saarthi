@@ -84,8 +84,12 @@ export async function requestSession({ create = true }: { create?: boolean } = {
     current.touched = time;
     return { repository: current.repository, id: token, scope: createHash("sha256").update(token).digest("hex").slice(0, 16) };
   }
-  if (!create) throw new RequestError(409, "Load the Command Centre to start a new demo session.");
-  if (sessions.size >= maxSessions || !newSessionBudget("all", time)) throw new RequestError(429, "Demo sessions are temporarily busy. Try again shortly.");
+  if (!create) throw new RequestError(409, "Load Operations Overview to start a new demo session.");
+  if (!newSessionBudget("all", time)) throw new RequestError(429, "Demo sessions are temporarily busy. Try again shortly.");
+  if (sessions.size >= maxSessions) {
+    const oldest = [...sessions.entries()].sort((a, b) => a[1].touched - b[1].touched)[0];
+    if (oldest) { oldest[1].repository.close(); sessions.delete(oldest[0]); }
+  }
   const id = randomBytes(24).toString("base64url");
   const repository = new ScenarioRepository(":memory:");
   sessions.set(id, { repository, touched: time });

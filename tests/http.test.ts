@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commandSchema } from "@/lib/api-contract";
-import { createRateLimit, readJson, RequestError, requireSameOrigin, validEntityId } from "@/server/http";
+import { createRateLimit, publicDemo, readJson, RequestError, requireSameOrigin, validEntityId } from "@/server/http";
 import { ScenarioRepository } from "@/server/db/repository";
 import { execute } from "@/server/services/execute";
 
@@ -59,4 +59,35 @@ test("incident creation persists its relationships and alert, while a corrupt re
     assert.ok(update.result.ok);
     assert.equal(repository.snapshot()!.scenario.incidents.find(row => row.id === id)?.status, "Monitoring");
   } finally { repository.close(); }
+});
+
+test("publicDemo flag detects demo and Cloud Run environments and isolated repositories stay independent", () => {
+  const prevDemo = process.env.PUBLIC_DEMO;
+  const prevService = process.env.K_SERVICE;
+  try {
+    delete process.env.PUBLIC_DEMO;
+    delete process.env.K_SERVICE;
+    assert.equal(publicDemo(), false);
+    process.env.PUBLIC_DEMO = "1";
+    assert.equal(publicDemo(), true);
+    delete process.env.PUBLIC_DEMO;
+    process.env.K_SERVICE = "reliefswarm";
+    assert.equal(publicDemo(), true);
+  } finally {
+    if (prevDemo === undefined) delete process.env.PUBLIC_DEMO; else process.env.PUBLIC_DEMO = prevDemo;
+    if (prevService === undefined) delete process.env.K_SERVICE; else process.env.K_SERVICE = prevService;
+  }
+
+  const sessionA = new ScenarioRepository(":memory:");
+  const sessionB = new ScenarioRepository(":memory:");
+  try {
+    const mutatedA = sessionA.mutate({ id: crypto.randomUUID(), signature: "session-a-req" }, scenario =>
+      execute(scenario, { action: "saveRequest", value: { incidentId: "INC-2401", campId: "CAMP-01", priority: "Critical", items: [{ resource: "water", quantity: 100 }] } }));
+    assert.ok(mutatedA.result.ok);
+    assert.equal(sessionA.snapshot()!.scenario.requests.length, 21);
+    assert.equal(sessionB.snapshot()!.scenario.requests.length, 20);
+  } finally {
+    sessionA.close();
+    sessionB.close();
+  }
 });

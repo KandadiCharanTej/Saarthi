@@ -8,7 +8,7 @@ import { useOperations } from "@/store/operations";
 import { layers, mapEntities, type LayerId, type MapEntity } from "./map-data";
 import type { Coordinates } from "@/types/operations";
 
-const LeafletMap = dynamic(() => import("./leaflet-map"), { ssr: false, loading: () => <div className="map-loading">Loading operations map…</div> });
+const LeafletMap = dynamic(() => import("./leaflet-map"), { ssr: false, loading: () => <div className="map-loading">Loading interactive map…</div> });
 
 export function OperationsMap({ mode = "command", selectedId, onSelect, routeIds }: {
   mode?: "command" | "full" | "fleet" | "routes"; selectedId?: string; onSelect?: (entry: MapEntity) => void; routeIds?: string[];
@@ -17,7 +17,11 @@ export function OperationsMap({ mode = "command", selectedId, onSelect, routeIds
   const operation = useOperations(state => state.preferences.operationId);
   const sync = useOperations(state => state.sync);
   const entities = useMemo(() => mapEntities(scenario), [scenario]);
-  const initialLayers = mode === "fleet" ? ["vehicles", "camps", "suppliers"] : mode === "routes" ? ["routes", "camps", "suppliers", "closures", "risk"] : layers.map(layer => layer.id);
+  const initialLayers = mode === "fleet"
+    ? ["vehicles", "camps", "suppliers", "routes"]
+    : mode === "routes"
+      ? ["routes", "camps", "suppliers", "closures", "risk"]
+      : ["risk", "camps", "suppliers", "vehicles", "routes", "closures"];
   const [enabled, setEnabled] = useState<LayerId[]>(initialLayers as LayerId[]);
   const [localId, setLocalId] = useState<string>();
   const [targetId, setTargetId] = useState<string>();
@@ -45,11 +49,11 @@ export function OperationsMap({ mode = "command", selectedId, onSelect, routeIds
   }
 
   useEffect(() => {
-    const sync = () => setExpanded(document.fullscreenElement === html.current);
+    const syncFull = () => setExpanded(document.fullscreenElement === html.current);
     const close = (event: KeyboardEvent) => { if (event.key === "Escape") { setExpanded(false); setLayersOpen(false); setSearchOpen(false); } };
-    document.addEventListener("fullscreenchange", sync);
+    document.addEventListener("fullscreenchange", syncFull);
     document.addEventListener("keydown", close);
-    return () => { document.removeEventListener("fullscreenchange", sync); document.removeEventListener("keydown", close); };
+    return () => { document.removeEventListener("fullscreenchange", syncFull); document.removeEventListener("keydown", close); };
   }, []);
 
   async function toggleFullscreen() {
@@ -66,20 +70,20 @@ export function OperationsMap({ mode = "command", selectedId, onSelect, routeIds
     <div className="map-source"><i /> {tileError ? "Basemap unavailable" : "HYDERABAD SECTOR"} <span>·</span> <b>SIMULATED OVERLAYS</b></div>
     <div className="map-tools">
       <IconButton label="Search map locations" aria-expanded={searchOpen} onClick={() => { setSearchOpen(!searchOpen); setLayersOpen(false); }}><Search size={16} /></IconButton>
-      <IconButton label="Map layers" aria-expanded={layersOpen} onClick={() => { setLayersOpen(!layersOpen); setSearchOpen(false); }}><Layers3 size={16} /></IconButton>
-      <IconButton label="Fit to active operation" onClick={() => {
+      <IconButton label="Toggle map layers" aria-expanded={layersOpen} onClick={() => { setLayersOpen(!layersOpen); setSearchOpen(false); }}><Layers3 size={16} /></IconButton>
+      <IconButton label="Fit map to active emergency" onClick={() => {
         setFollowing(undefined); setTargetId(undefined);
         const incident = scenario.incidents.find(row => row.id === operation);
         const points = scenario.regions.filter(row => incident?.regionIds.includes(row.id)).map(row => row.location);
         setFit(points.length ? points : incident ? [incident.location] : undefined);
         if (!incident) setReset(reset + 1);
       }}><LocateFixed size={16} /></IconButton>
-      <IconButton label="Refresh operational data" onClick={() => void sync()}><RefreshCw size={16} /></IconButton>
+      <IconButton label="Refresh map data" onClick={() => void sync()}><RefreshCw size={16} /></IconButton>
       {active?.type === "vehicles" && <IconButton label={following ? "Stop following vehicle" : "Follow selected vehicle"} aria-pressed={!!following} onClick={() => setFollowing(following ? undefined : active.id)}><Truck size={16} /></IconButton>}
-      <IconButton label={expanded ? "Exit fullscreen map" : "Fullscreen map"} onClick={() => void toggleFullscreen()}>{expanded ? <Minimize size={16} /> : <Maximize size={16} />}</IconButton>
+      <IconButton label={expanded ? "Exit fullscreen map" : "Expand map fullscreen"} onClick={() => void toggleFullscreen()}>{expanded ? <Minimize size={16} /> : <Maximize size={16} />}</IconButton>
     </div>
     {searchOpen && <div className="map-popover map-search">
-      <SearchBox value={query} onChange={setQuery} placeholder="Find camp, vehicle, route…" label="Search map locations" />
+      <SearchBox value={query} onChange={setQuery} placeholder="Find camp, supplier, vehicle…" label="Search map locations" />
       {matches.map(entry => <button key={entry.id} type="button" onClick={() => choose(entry, true)}><MapPin size={14} /> <span>{entry.name}</span></button>)}
       {!matches.length && <p className="muted">No matching locations</p>}
     </div>}
@@ -88,13 +92,13 @@ export function OperationsMap({ mode = "command", selectedId, onSelect, routeIds
       {layers.map(layer => <label key={layer.id}><input type="checkbox" checked={enabled.includes(layer.id)}
         onChange={event => setEnabled(event.target.checked ? [...enabled, layer.id] : enabled.filter(id => id !== layer.id))} />
         <i style={{ background: layer.color }} />{layer.label}</label>)}
-      <label className="map-filter">Filter markers<select aria-label="Filter map markers" value={filter} onChange={event => setFilter(event.target.value as LayerId | "")}><option value="">All markers</option>{layers.map(layer => <option value={layer.id} key={layer.id}>{layer.label}</option>)}</select></label>
+      <label className="map-filter">Filter markers<select aria-label="Filter map markers" value={filter} onChange={event => setFilter(event.target.value as LayerId | "")}><option value="">All layers</option>{layers.map(layer => <option value={layer.id} key={layer.id}>{layer.label}</option>)}</select></label>
     </div>}
     {active && mode === "command" && <div className="map-selection"><Crosshair size={16} /><span><strong>{active.name}</strong><small>{active.note}</small></span><Badge>{active.status}</Badge><IconButton label="Clear map selection" onClick={() => { setLocalId(undefined); setTargetId(undefined); }}><X size={15} /></IconButton></div>}
-    <div className="map-legend" aria-label="Map legend">{(mode === "command" ? layers.filter(layer => ["risk", "camps", "suppliers", "vehicles", "routes", "closures"].includes(layer.id)) : layers).map(layer =>
+    <div className="map-legend" aria-label="Map legend">{(mode === "command" ? layers.filter(layer => ["risk", "camps", "suppliers", "vehicles", "routes", "closures"].includes(layer.id)) : layers.filter(layer => enabled.includes(layer.id))).map(layer =>
       <span key={layer.id}><i style={{ background: layer.color }} />{layer.label}</span>)}</div>
   </div>
-  <details className="map-entities"><summary>Map locations and routes</summary><ul className="plain-list">
+  <details className="map-entities"><summary>Accessible location & route directory ({scoped.length} items)</summary><ul className="plain-list">
     {scoped.map(entry => <li key={entry.id}><button className="record-link" type="button" onClick={() => {
       if (!enabled.includes(entry.type)) setEnabled([...enabled, entry.type]);
       setFilter(""); choose(entry, true);
