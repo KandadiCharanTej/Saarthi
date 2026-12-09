@@ -135,9 +135,13 @@ export function Empty({ title = "No matching records", detail = "Try another sea
   return <div className="empty"><Search size={22} aria-hidden /><strong>{title}</strong><p>{detail}</p></div>;
 }
 
-export function DataTable({ headers, children, empty = false }: { headers: string[]; children: ReactNode; empty?: boolean }) {
+export function DataTable({ headers, children, empty = false, caption }: { headers: string[]; children: ReactNode; empty?: boolean; caption?: string }) {
   if (empty) return <Empty />;
-  return <div className="table-scroll"><table><thead><tr>{headers.map(header => <th key={header} scope="col">{header || <span className="sr-only">Actions</span>}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;
+  return <div className="table-scroll"><table>
+    <caption className="sr-only">{caption ?? `Operational table: ${headers.filter(Boolean).join(", ")}`}</caption>
+    <thead><tr>{headers.map(header => <th key={header} scope="col">{header || <span className="sr-only">Actions</span>}</th>)}</tr></thead>
+    <tbody>{children}</tbody>
+  </table></div>;
 }
 
 export function Details({ children }: { children: ReactNode }) {

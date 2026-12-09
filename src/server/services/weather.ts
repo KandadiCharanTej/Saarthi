@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { WEATHER_CACHE_TTL_MS, WEATHER_MANUAL_COOLDOWN_MS } from "@/lib/config";
 import type { Coordinates, EmergencyIncident, Scenario } from "@/types/operations";
 
 const numeric = z.number();
@@ -49,7 +50,7 @@ export function weatherService(read: typeof fetch = fetch, timeout = 5500, clock
     const stored = cache.get(key);
     if (pending.has(key)) return pending.get(key)!;
     const last = attempts.get(key) ?? 0;
-    if (attempts.has(key) && clock() - last < (refresh ? 30_000 : 300_000)) return stored
+    if (attempts.has(key) && clock() - last < (refresh ? WEATHER_MANUAL_COOLDOWN_MS : WEATHER_CACHE_TTL_MS)) return stored
       ? { ...stored, state: "Cached" } : { state: "Unavailable", hourly: [], error: "Waiting for the next provider retry." };
     attempts.set(key, clock());
     const request = (async (): Promise<WeatherReport> => {

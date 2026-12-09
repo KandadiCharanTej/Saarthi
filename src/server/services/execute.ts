@@ -1,6 +1,7 @@
 import { operationId } from "@/data/scenario";
 import type { OperationalCommand } from "@/lib/api-contract";
-import { getResource, resourceTotals, stockLevels } from "@/lib/operations";
+import { BLOCKAGE_PROXIMITY_KM } from "@/lib/config";
+import { distanceKm, getResource, resourceTotals, stockLevels } from "@/lib/operations";
 import { candidateRoutes } from "@/lib/routing";
 import { addAlert, applyRoadRestriction, newAlert, simulate } from "@/lib/simulation";
 import type { OperationalEvent, Scenario } from "@/types/operations";
@@ -45,6 +46,42 @@ export function execute(scenario: Scenario, command: OperationalCommand, externa
     ? { scenario: audit(next, command, before, after, result), result } : { scenario, result };
   if (command.action === "resetScenario") return resultFor(seedScenario(), success("Demonstration database reset"), undefined, "SafeReach seed restored");
   if (command.action === "tracking") return resultFor(changeClock(scenario, command.control, command.speed, Date.now()), success(`GPS simulation · ${command.control}`), scenario.tracking, command.control);
+  if (command.action === "reportTelemetry") {
+    const vehicle = inCollection(scenario.vehicles, command.vehicleId);
+    if (!vehicle) return fail("Vehicle does not exist.");
+    const time = new Date().toISOString();
+    const nearbyClosure = scenario.restrictions.find(r => r.active && distanceKm(command.location, r.location) < BLOCKAGE_PROXIMITY_KM);
+    const updatedVehicles = scenario.vehicles.map(entry => entry.id === vehicle.id ? {
+      ...entry,
+      location: command.location,
+      area: command.area ?? entry.area,
+      updated: time,
+    } : entry);
+    let nextOrders = scenario.orders;
+    let next = { ...scenario, vehicles: updatedVehicles };
+    const activeOrder = scenario.orders.find(order => order.vehicleId === vehicle.id && ["Dispatched", "In transit", "Delayed"].includes(order.status));
+    if (activeOrder) {
+      if (nearbyClosure) {
+        nextOrders = scenario.orders.map(order => order.id === activeOrder.id ? {
+          ...order,
+          status: "Replanning required" as const,
+          resumeStatus: "In transit" as const,
+          updated: time,
+          history: [...order.history, { id: crypto.randomUUID(), title: "Telemetry blockage detected", detail: `${vehicle.id} entered restricted zone near ${nearbyClosure.name}.`, time, severity: "Critical" as const }],
+        } : order);
+        next = addAlert({ ...next, orders: nextOrders }, newAlert("Road blockage", `${vehicle.id} near ${nearbyClosure.name}`, `${activeOrder.id} flagged for route diversion after telemetry update.`, "Critical", activeOrder.id));
+      } else if (activeOrder.status === "Dispatched") {
+        nextOrders = scenario.orders.map(order => order.id === activeOrder.id ? {
+          ...order,
+          status: "In transit" as const,
+          updated: time,
+          history: [...order.history, { id: crypto.randomUUID(), title: "In transit", detail: command.note || "Simulated GPS telemetry confirmed movement.", time, severity: "Low" as const }],
+        } : order);
+        next = { ...next, orders: nextOrders };
+      }
+    }
+    return resultFor(next, success(nearbyClosure ? `${vehicle.id} entered closure (${nearbyClosure.name})` : `${vehicle.id} telemetry updated`, vehicle.id), vehicle.location, command.location);
+  }
   if (command.action === "savePlanning") {
     return resultFor({ ...scenario, planning: command.value }, success("Planning assumptions updated"), scenario.planning, command.value);
   }

@@ -3,57 +3,15 @@
 import { ArrowDown, ArrowLeft, ArrowRight, Boxes, CloudRain, GitBranch, ListChecks, Play, Radio, RotateCcw, ShieldCheck, Truck, Workflow } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Badge, Button, Detail, Details, Empty, HelpHint, Modal, PageHeader, Panel, Progress, Select } from "@/components/ui/primitives";
+import { Badge, Button, ConfirmDialog, Empty, HelpHint, PageHeader, Panel, Progress, Select } from "@/components/ui/primitives";
 import { agents } from "@/data/scenario";
 import { formatDate, formatTime } from "@/lib/operations";
 import { useInterface } from "@/store/interface";
 import { useOperations } from "@/store/operations";
 import { SummaryStrip } from "./shared";
+import { AgentDetailModal, specialistDisplay } from "./swarm-agent-modal";
 
 const icons = [CloudRain, Radio, ListChecks, Boxes, Truck, GitBranch, ShieldCheck, Workflow];
-
-const friendlyAgents: Record<string, { label: string; doing: string; nextStep: string }> = {
-  weather: {
-    label: "Weather Analyst",
-    doing: "Checking weather conditions and rainfall outlook",
-    nextStep: "Hands weather risk context to Emergency Analyst",
-  },
-  assessment: {
-    label: "Emergency Analyst",
-    doing: "Assessing affected areas, camps, and population exposure",
-    nextStep: "Hands regional impact summary to Demand Planner",
-  },
-  demand: {
-    label: "Demand Planner",
-    doing: "Identifying urgent camp supply requirements and shortages",
-    nextStep: "Hands ranked supply needs to Supply Finder",
-  },
-  supplier: {
-    label: "Supply Finder",
-    doing: "Finding available warehouse stock and reliable suppliers",
-    nextStep: "Hands eligible stock allocations to Fleet Coordinator",
-  },
-  fleet: {
-    label: "Fleet Coordinator",
-    doing: "Assigning compatible vehicles with sufficient payload capacity",
-    nextStep: "Hands vehicle matches to Route Planner",
-  },
-  route: {
-    label: "Route Planner",
-    doing: "Planning delivery corridors and checking road restrictions",
-    nextStep: "Hands feasible routes to Relief Coordinator",
-  },
-  logistics: {
-    label: "Relief Coordinator",
-    doing: "Preparing the coordinated delivery plan for your review",
-    nextStep: "Hands proposed relief orders to Plan Validator for safety checks",
-  },
-  orchestrator: {
-    label: "Plan Validator",
-    doing: "Verifying stock, vehicle capacity, and route safety before approval",
-    nextStep: "Publishes validated orders in Response Plans for operator approval",
-  },
-};
 
 export function Swarm() {
   const scenario = useOperations(state => state.scenario);
@@ -107,12 +65,12 @@ export function Swarm() {
       title="AI Coordination"
       description="Watch how specialized AI planners collaborate step-by-step to turn an emergency into a validated relief plan."
       action={<>
-        <HelpHint label="How AI coordination works" text="Run AI Response Plan executes 7 specialists in sequence, passing structured findings between stages. Deterministic checks always validate stock, capacity, and routes before presenting orders for your approval." />
+        <HelpHint label="How AI coordination works" text="Run AI Coordination executes 7 specialists in sequence, passing structured findings between stages. Deterministic checks always validate stock, capacity, and routes before presenting orders for your approval." />
         <Button onClick={() => setConfirm(true)}><RotateCcw size={15} /> Reset Demo</Button>
         {active ? (
           <Button variant="danger" onClick={() => void cancel(active.id)}>Stop current run</Button>
         ) : (
-        <Button variant="primary" title="Analyse the emergency with 7 AI specialists and generate delivery proposals" data-tour="ai-run-button" onClick={() => { setHistory(""); void run(incident || operationId); }}>
+          <Button variant="primary" title="Analyse the emergency with 7 AI specialists and generate delivery proposals" data-tour="ai-run-button" onClick={() => { setHistory(""); void run(incident || operationId); }}>
             <Play size={15} /> {workflow?.status === "Failed" ? "Retry AI Coordination" : "Run AI Coordination"}
           </Button>
         )}
@@ -148,7 +106,7 @@ export function Swarm() {
     <SummaryStrip items={[
       { label: "AI specialists", value: 7, detail: "Sequential collaborative pipeline" },
       { label: "Workflow status", value: workflow?.status ?? "Idle", detail: workflow?.trigger ? `Triggered by ${workflow.trigger}` : "Ready to start" },
-      { label: "Stages completed", value: `${done} / ${total}`, detail: stage ? `Active: ${friendlyAgents[stage]?.label ?? stage}` : "Pipeline idle" },
+      { label: "Stages completed", value: `${done} / ${total}`, detail: stage ? `Active: ${specialistDisplay[stage]?.label ?? stage}` : "Pipeline idle" },
       { label: "Proposals awaiting approval", value: pending.length, detail: "Human approval required" },
     ]} />
 
@@ -161,7 +119,7 @@ export function Swarm() {
       <div className="swarm-graph" data-tour="ai-pipeline">
         {agents.map((agent, index) => {
           const Icon = icons[index];
-          const meta = friendlyAgents[agent.id] ?? { label: agent.name, doing: agent.specialty, nextStep: "Next stage" };
+          const meta = specialistDisplay[agent.id] ?? { label: agent.name, doing: agent.specialty, nextStep: "Next stage" };
           const entry = latest.find(row => row.agentId === agent.id);
           const status = stage === agent.id ? "Running" : entry?.status ?? "Ready";
           return <div className="graph-slot" key={agent.id}>
@@ -192,7 +150,7 @@ export function Swarm() {
       <Panel title="Specialist Discoveries & Handovers" subtitle="Step-by-step findings passed between specialists">
         <div className="activity-feed">
           {latest.length ? latest.slice(0, 10).map(entry => {
-            const meta = friendlyAgents[entry.agentId];
+            const meta = specialistDisplay[entry.agentId];
             return <button key={entry.id} type="button" onClick={() => setAgentId(entry.agentId)}>
               <span className="timeline-dot" />
               <span>
@@ -232,7 +190,7 @@ export function Swarm() {
     <details className="panel workspace-panel">
       <summary className="panel-heading" style={{ cursor: "pointer" }}>
         <div>
-          <h2>Technical Details (For Engineers & Judges)</h2>
+          <h2>Technical Details (For Engineers &amp; Judges)</h2>
           <p>Official agent identifiers, structured handover messages, and persisted audit events</p>
         </div>
         <span className="text-button">Expand technical logs</span>
@@ -258,52 +216,17 @@ export function Swarm() {
       </div>
     </details>
 
-    <Modal open={!!selected} onClose={() => setAgentId("")} title={selected ? (friendlyAgents[selected.id]?.label ?? selected.name) : "Specialist"} description={selected ? `Official role: ${selected.name} · ${selected.specialty}` : ""} drawer>
-      {selected && <div className="dialog-body detail-body">
-        <div className="notice">
-          <div>
-            <strong>What this specialist does</strong>
-            <p>{friendlyAgents[selected.id]?.doing}. {friendlyAgents[selected.id]?.nextStep}.</p>
-          </div>
-        </div>
-        <Details>
-          <Detail label="Information received from">{selected.dependencies.map(id => friendlyAgents[id]?.label ?? id).join(", ") || "Open-Meteo & scenario bulletin"}</Detail>
-          <Detail label="Latest status">{stage === selected.id ? "Running" : ownExecutions[0]?.status ?? "Ready"}</Detail>
-          <Detail label="Last run">{ownExecutions[0] ? `${formatDate(ownExecutions[0].time)} · ${formatTime(ownExecutions[0].time)} IST` : "Awaiting run"}</Detail>
-          <Detail label="Execution mode">{ownExecutions[0]?.source === "provider" ? `Gemini (${ownExecutions[0].model ?? "Live"})` : "Deterministic fallback"}</Detail>
-        </Details>
+    <AgentDetailModal selected={selected} onClose={() => setAgentId("")} stage={stage} ownExecutions={ownExecutions} />
 
-        <section>
-          <h3>Discoveries & Recommendations</h3>
-          {ownExecutions.length ? <div className="request-items">{ownExecutions.map(entry => <article className="request-item" key={entry.id}>
-            <strong>{entry.decision}</strong>
-            <Details>
-              <Detail label="What it received">{entry.input}</Detail>
-              <Detail label="What it discovered">{entry.output}</Detail>
-              <Detail label="Confidence / uncertainty">{entry.uncertainty || "Based on current scenario snapshot"}</Detail>
-            </Details>
-            {entry.warning && <p className="text-amber">{entry.warning}</p>}
-            <details style={{ marginTop: 8 }}>
-              <summary style={{ cursor: "pointer", fontSize: 12, color: "var(--info)", fontWeight: 550 }}>Technical details & tool calls</summary>
-              <Details>
-                <Detail label="Duration">{entry.durationMs === undefined ? "—" : `${entry.durationMs} ms`}</Detail>
-                <Detail label="Tools executed">{entry.tools?.join(", ") || "—"}</Detail>
-                <Detail label="Cited evidence IDs">{entry.evidence?.join(", ") || "—"}</Detail>
-              </Details>
-            </details>
-          </article>)}</div> : <p className="muted">This specialist has not run yet in the selected workflow.</p>}
-        </section>
-      </div>}
-    </Modal>
-
-    <Modal open={confirm} onClose={() => setConfirm(false)} title="Reset demonstration scenario?" description="Restore the original shared SafeReach exercise records and clear AI execution history.">
-      <div className="dialog-body detail-body">
-        <div className="notice"><div><strong>What happens next</strong><p>Restores initial incidents, stock, vehicles, routes, and orders to their starting demonstration state.</p></div></div>
-        <div className="dialog-actions">
-          <Button onClick={() => setConfirm(false)}>Cancel</Button>
-          <Button variant="danger" onClick={() => { void reset(); setConfirm(false); }}>Reset Demo</Button>
-        </div>
-      </div>
-    </Modal>
+    <ConfirmDialog
+      open={confirm}
+      onClose={() => setConfirm(false)}
+      title="Reset demonstration scenario?"
+      description="Restore the original shared SafeReach exercise records and clear AI execution history."
+      consequence="Restores initial incidents, stock, vehicles, routes, and orders to their starting demonstration state."
+      confirmLabel="Reset Demo"
+      variant="danger"
+      onConfirm={async () => { await reset(); setConfirm(false); }}
+    />
   </>;
 }

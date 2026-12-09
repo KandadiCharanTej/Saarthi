@@ -214,7 +214,7 @@ function EditorForm({ editor, close }: { editor: Editor; close: () => void }) {
     } finally { setSaving(false); }
   }
 
-  return <form className="dialog-body editor-form" onSubmit={submit}>{fields}{error && <p className="form-error" role="alert">{error}</p>}
+  return <form className="dialog-body editor-form" onSubmit={submit} aria-describedby={error ? "editor-form-error" : undefined}>{fields}{error && <p id="editor-form-error" className="form-error" role="alert">{error}</p>}
     <div className="dialog-actions"><Button onClick={close}>Cancel</Button><Button type="submit" variant="primary" disabled={saving}>{saving ? "Saving…" : editor.kind === "inventory" ? "Save stock adjustment" : id ? "Save changes" : editor.kind === "order" ? "Create draft order" : "Create record"}</Button></div>
   </form>;
 }

@@ -13,6 +13,7 @@ import { operationId } from "@/data/scenario";
 import { ScenarioRepository } from "@/server/db/repository";
 import { seedScenario } from "@/server/db/seed";
 import { execute } from "@/server/services/execute";
+import { triggerFor } from "@/server/services/swarm";
 import type { OrderStatus, Scenario } from "@/types/operations";
 
 function step(scenario: Scenario, command: OperationalCommand) {
@@ -271,4 +272,33 @@ test("unreachable replan marks affected orders Blocked safely without mutating s
   assert.equal(failedReplan.scenario.comparison, undefined);
   assert.equal(stockLevels(failedReplan.scenario, "SUP-02", "water").total, stockBefore);
   assert.ok(failedReplan.scenario.alerts.some(alert => alert.title === "No feasible revised delivery"));
+});
+
+test("reportTelemetry updates vehicle coordinates, advances Dispatched to In transit, and detects road closures", () => {
+  const created = request(seedScenario(), 300);
+  const pending = draft(created.scenario, created.id, 300, "SUP-02");
+  const approved = change(pending.scenario, pending.id, "Approved");
+  const assigned = change(approved.scenario, pending.id, "Assigned", "RS-005");
+  const dispatched = change(assigned.scenario, pending.id, "Dispatched");
+
+  const openPing = step(dispatched.scenario, {
+    action: "reportTelemetry",
+    vehicleId: "RS-005",
+    location: [17.425, 78.545],
+    area: "Tarnaka corridor",
+  });
+  assert.equal(openPing.scenario.orders.find(o => o.id === pending.id)?.status, "In transit");
+  assert.equal(openPing.scenario.vehicles.find(v => v.id === "RS-005")?.area, "Tarnaka corridor");
+
+  const restriction = openPing.scenario.restrictions.find(r => r.active)!;
+  const blockedCommand: OperationalCommand = {
+    action: "reportTelemetry",
+    vehicleId: "RS-005",
+    location: restriction.location,
+  };
+  const closurePing = step(openPing.scenario, blockedCommand);
+  assert.equal(closurePing.scenario.orders.find(o => o.id === pending.id)?.status, "Replanning required");
+  assert.ok(closurePing.scenario.alerts.some(a => a.category === "Road blockage" && a.entityId === pending.id));
+  const trigger = triggerFor(blockedCommand, closurePing.scenario);
+  assert.deepEqual(trigger?.stages, ["route", "logistics"]);
 });

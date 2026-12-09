@@ -1,7 +1,8 @@
+import { DEFAULT_GPS_SPEED } from "@/lib/config";
 import { distanceKm } from "@/lib/operations";
 import type { Coordinates, DeliveryRoute, ReliefOrder, Scenario } from "@/types/operations";
 
-export const idleClock: NonNullable<Scenario["tracking"]> = { elapsed: 0, speed: 30 };
+export const idleClock: NonNullable<Scenario["tracking"]> = { elapsed: 0, speed: DEFAULT_GPS_SPEED };
 export function elapsedTime(scenario: Scenario, now: number) {
   const clock = scenario.tracking ?? idleClock;
   return clock.elapsed + (clock.startedAt === undefined ? 0 : Math.max(0, now - clock.startedAt) * clock.speed);

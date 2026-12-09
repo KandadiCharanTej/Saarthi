@@ -1,3 +1,4 @@
+import { BASE_DISPATCH_OVERHEAD_MIN, BLOCKAGE_PROXIMITY_KM, SIMULATED_ROAD_SPEED_KMH } from "@/lib/config";
 import { distanceKm, routeDistance } from "@/lib/operations";
 import type { Coordinates, DeliveryRoute, RoadRestriction, Scenario } from "@/types/operations";
 
@@ -20,9 +21,9 @@ function pointSegmentKm(point: Coordinates, a: Coordinates, b: Coordinates) {
   return distanceKm(point, [a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction]);
 }
 
-function segmentBlocked(a: Coordinates, b: Coordinates, restrictions: RoadRestriction[]) {
+export function segmentBlocked(a: Coordinates, b: Coordinates, restrictions: RoadRestriction[]) {
   return restrictions.some(restriction => restriction.active && (
-    restriction.segmentId ? restriction.segmentId === segmentId(a, b) : pointSegmentKm(restriction.location, a, b) < 0.32
+    restriction.segmentId ? restriction.segmentId === segmentId(a, b) : pointSegmentKm(restriction.location, a, b) < BLOCKAGE_PROXIMITY_KM
   ));
 }
 
@@ -105,7 +106,7 @@ export function findPaths(scenario: Scenario, origin: Coordinates, destination: 
       cursor = step.from;
     }
     const kilometers = routeDistance(path);
-    return { path, segments, kilometers, minutes: Math.max(1, Math.ceil(kilometers / 28 * 60) + 4) };
+    return { path, segments, kilometers, minutes: Math.max(1, Math.ceil(kilometers / SIMULATED_ROAD_SPEED_KMH * 60) + BASE_DISPATCH_OVERHEAD_MIN) };
   }
   const primary = shortest();
   if (!primary || limit === 1) return primary ? [primary] : [];

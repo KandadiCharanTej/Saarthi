@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { operationId } from "@/data/scenario";
+import { SWARM_WORKFLOW_BUDGET_MS } from "@/lib/config";
 import type { OperationalCommand } from "@/lib/api-contract";
 import { optimise } from "@/lib/planning";
 import { addAlert, newAlert, simulate } from "@/lib/simulation";
@@ -66,6 +67,12 @@ export function triggerFor(command: OperationalCommand, next: Scenario, affected
       if (command.status !== "Delayed") return;
       const order = next.orders.find(entry => entry.id === command.id);
       incidentId = next.requests.find(request => request.id === order?.requestId)?.incidentId ?? operationId;
+      stages = routeOnly; break;
+    }
+    case "reportTelemetry": {
+      const impactedOrder = next.orders.find(order => order.vehicleId === command.vehicleId && order.status === "Replanning required");
+      if (!impactedOrder) return;
+      incidentId = next.requests.find(request => request.id === impactedOrder.requestId)?.incidentId ?? operationId;
       stages = routeOnly; break;
     }
     case "runSimulation":
@@ -146,7 +153,7 @@ export async function executeSwarm(repository: ScenarioRepository, id: string, g
   const weather = workflow.stages?.includes("weather") && !generate && process.env.NODE_ENV !== "test" ? await getWeather(incident.location) : undefined;
   const stages = workflow.stages as Specialist[];
   const handover: { sender: string; summary: string; payload: unknown }[] = [];
-  const budgetEnds = Date.now() + 55_000;
+  const budgetEnds = Date.now() + SWARM_WORKFLOW_BUDGET_MS;
   let held: string[] = [];
   let liveCount = 0;
   try {

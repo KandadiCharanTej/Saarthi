@@ -137,6 +137,7 @@ async function mutate(request: Request, context: Context) {
       else if (entity === "routes" && method === "POST") input = { ...body, action: "planRoutes" };
       else if (entity === "workflows" && method === "POST") input = { ...body, action: "runCoordination" };
       else if (entity === "simulation" && method === "POST") input = { ...body, action: "runSimulation" };
+      else if (entity === "telemetry" && method === "POST") input = { ...body, action: "reportTelemetry" };
       else if (Object.hasOwn(recordActions, entity) && !action && (method === "POST" || (method === "PATCH" && id))) {
         input = { action: recordActions[entity as keyof typeof recordActions], id, value: body };
       } else return error(405, "This method is unavailable for the selected operation.");

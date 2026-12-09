@@ -48,6 +48,14 @@ export const commandSchema = z.discriminatedUnion("action", [
     active: z.boolean(), segmentId: z.string().max(100).optional(), severity: z.enum(priorities).default("High"),
   }) }),
   z.object({ action: z.literal("runCoordination"), incidentId: id, requestId: optionalId }),
+  z.object({
+    action: z.literal("reportTelemetry"),
+    vehicleId: id,
+    location: coordinates,
+    area: z.string().trim().min(2).max(100).optional(),
+    speedKmh: z.number().min(0).max(180).optional(),
+    note: z.string().trim().max(200).optional(),
+  }),
   z.object({ action: z.literal("remove"), id, entity: z.enum(["region", "camp", "request", "supplier", "vehicle"]) }),
 ]);
 

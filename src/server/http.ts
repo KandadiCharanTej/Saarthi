@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
+import { PUBLIC_MAX_SESSIONS, PUBLIC_SESSION_LIFETIME_MS } from "@/lib/config";
 import { getRepository, ScenarioRepository } from "@/server/db/repository";
 
 export class RequestError extends Error {
@@ -64,8 +65,8 @@ const aiTotalBudget = createRateLimit(60_000, 8);
 const aiSessionBudget = createRateLimit(60_000, 3);
 const mutationsBudget = createRateLimit(60_000, 40);
 const analysisBudget = createRateLimit(60_000, 24);
-const sessionLifetime = 60 * 60 * 1000;
-const maxSessions = 32;
+const sessionLifetime = PUBLIC_SESSION_LIFETIME_MS;
+const maxSessions = PUBLIC_MAX_SESSIONS;
 const cookieName = "reliefswarm-demo";
 interface Session { repository: ScenarioRepository; touched: number }
 const registry = globalThis as typeof globalThis & { safeReachPublicSessions?: Map<string, Session> };

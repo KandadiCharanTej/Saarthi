@@ -1,14 +1,16 @@
 "use client";
 
-import { Play, Pause, RotateCcw } from "lucide-react";
+import { Pause, Play, Radio, RotateCcw } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Badge, Button, Field, HelpHint, Panel, Progress, Select } from "@/components/ui/primitives";
-import { activeTracks, elapsedTime } from "@/lib/tracking";
+import { DEFAULT_GPS_SPEED, GPS_SPEED_OPTIONS } from "@/lib/config";
+import { activeTracks, elapsedTime, interpolate } from "@/lib/tracking";
 import { useOperations } from "@/store/operations";
 
 export function GpsPanel({ expanded = false }: { expanded?: boolean }) {
   const scenario = useOperations(state => state.scenario);
   const change = useOperations(state => state.tracking);
+  const reportTelemetry = useOperations(state => state.reportTelemetry);
   const [stamp, setStamp] = useState(Date.now);
   const [busy, setBusy] = useState(false);
   const running = scenario.tracking?.startedAt !== undefined;
@@ -19,10 +21,22 @@ export function GpsPanel({ expanded = false }: { expanded?: boolean }) {
   }, [running]);
 
   const active = activeTracks(scenario, stamp);
+  const firstActiveOrder = scenario.orders.find(o => o.vehicleId && o.routeId && ["Dispatched", "In transit"].includes(o.status));
 
   async function apply(action: "start" | "pause" | "reset" | "speed", speed?: number) {
     setBusy(true);
     await change(action, speed);
+    setStamp(Date.now());
+    setBusy(false);
+  }
+
+  async function sendTelemetryPing() {
+    if (!firstActiveOrder?.vehicleId) return;
+    const route = scenario.routes.find(r => r.id === firstActiveOrder.routeId);
+    if (!route) return;
+    setBusy(true);
+    const point = interpolate(route.path, 0.5);
+    await reportTelemetry(firstActiveOrder.vehicleId, point, "Simulated corridor ping", "Simulated GPS telemetry update");
     setStamp(Date.now());
     setBusy(false);
   }
@@ -41,14 +55,19 @@ export function GpsPanel({ expanded = false }: { expanded?: boolean }) {
           </Button>
           <Button disabled={busy || !scenario.tracking} onClick={() => void apply("reset")}><RotateCcw size={14} /> Reset GPS clock</Button>
           <Field label="Playback speed">
-            <Select value={scenario.tracking?.speed ?? 30} onChange={event => void apply("speed", Number(event.target.value))}>
-              {[1, 10, 30, 60, 120].map(speed => <option key={speed} value={speed}>{speed}× speed</option>)}
+            <Select value={scenario.tracking?.speed ?? DEFAULT_GPS_SPEED} onChange={event => void apply("speed", Number(event.target.value))}>
+              {GPS_SPEED_OPTIONS.map(speed => <option key={speed} value={speed}>{speed}× speed</option>)}
             </Select>
           </Field>
+          {firstActiveOrder?.vehicleId && (
+            <Button disabled={busy} title="Send a validated simulated GPS coordinate update to /api/operations/telemetry" onClick={() => void sendTelemetryPing()}>
+              <Radio size={14} /> Send telemetry ping
+            </Button>
+          )}
         </div>
         <div className="inline-actions">
           <span className="muted" style={{ fontSize: 12.5 }}>Elapsed exercise time: <strong>{Math.floor(elapsedTime(scenario, stamp) / 60_000)} min</strong></span>
-          <HelpHint label="About simulated GPS" text="Vehicle coordinates interpolate along the assigned road corridor using the shared scenario clock. No live vehicle telemetry is connected." />
+          <HelpHint label="About simulated GPS" text="Vehicle coordinates interpolate along the assigned road corridor using the shared scenario clock, or update via validated /api/operations/telemetry pings. No live vehicle telemetry is connected." />
         </div>
       </div>
 

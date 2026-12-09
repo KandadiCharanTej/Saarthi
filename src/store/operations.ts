@@ -3,7 +3,7 @@
 import { create } from "zustand";
 import { createScenario, operationId } from "@/data/scenario";
 import { mutationResponse, snapshotSchema, type OperationalCommand } from "@/lib/api-contract";
-import type { OrderStatus, Preferences, Scenario, SimulationEvent } from "@/types/operations";
+import type { Coordinates, OrderStatus, Preferences, Scenario, SimulationEvent } from "@/types/operations";
 
 type Result = { ok: true; message: string; id?: string } | { ok: false; message: string };
 type Value<K> = Extract<OperationalCommand, { action: K }> extends { value: infer T } ? T : never;
@@ -34,6 +34,7 @@ interface OperationsStore {
   runSimulation: (event: SimulationEvent) => Promise<Result>;
   planRoutes: (supplierId: string, campId: string) => Promise<Result>;
   tracking: (control: "start" | "pause" | "reset" | "speed", speed?: number) => Promise<Result>;
+  reportTelemetry: (vehicleId: string, location: Coordinates, area?: string, note?: string) => Promise<Result>;
   runCoordination: (incidentId?: string, requestId?: string) => Promise<Result>;
   runSwarm: (incidentId?: string) => Promise<Result>;
   cancelSwarm: (id: string) => Promise<Result>;
@@ -117,6 +118,7 @@ export const useOperations = create<OperationsStore>((set, get) => {
     runSimulation: event => send({ action: "runSimulation", event, incidentId: get().preferences.operationId }),
     planRoutes: (supplierId, campId) => send({ action: "planRoutes", supplierId, campId }),
     tracking: (control, speed) => send({ action: "tracking", control, speed }),
+    reportTelemetry: (vehicleId, location, area, note) => send({ action: "reportTelemetry", vehicleId, location, area, note }),
     runCoordination: (incidentId = get().preferences.operationId, requestId) => send({ action: "runCoordination", incidentId, requestId }),
     runSwarm: (incidentId = get().preferences.operationId) => send({ action: "runSwarm", incidentId }),
     cancelSwarm: id => send({ action: "cancelSwarm", id }),

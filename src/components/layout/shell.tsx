@@ -1,6 +1,6 @@
 "use client";
 
-import { Bell, ChevronDown, ChevronRight, CircleAlert, FlaskConical, Menu, PanelLeftClose, PanelLeftOpen, Play, Search, Settings2, X, Zap } from "lucide-react";
+import { Bell, ChevronDown, ChevronRight, CircleAlert, CloudRain, FlaskConical, Menu, PanelLeftClose, PanelLeftOpen, Play, Search, Settings2, X, Zap } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
@@ -9,6 +9,7 @@ import { EditorDialog } from "@/components/workspaces/editor";
 import { GuidedTourOverlay } from "@/components/workspaces/guided-demo";
 import { SimulationDialog } from "@/components/workspaces/simulation";
 import { operationName } from "@/data/scenario";
+import { SWARM_POLL_ACTIVE_MS, SWARM_POLL_IDLE_MS, WEATHER_CACHE_TTL_MS } from "@/lib/config";
 import { formatTime } from "@/lib/operations";
 import { useInterface } from "@/store/interface";
 import { useOperations } from "@/store/operations";
@@ -89,6 +90,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [search, setSearch] = useState(false);
   const [inbox, setInbox] = useState(false);
   const [profile, setProfile] = useState(false);
+  const [weatherBadge, setWeatherBadge] = useState<{ temp?: number; state: string; level?: string }>();
   const scenario = useOperations(state => state.scenario);
   const preferences = useOperations(state => state.preferences);
   const hydrated = useOperations(state => state.hydrated);
@@ -112,8 +114,8 @@ export function Shell({ children }: { children: ReactNode }) {
     let last = 0;
     const timer = window.setInterval(() => {
       const running = useOperations.getState().scenario.workflows?.some(entry => entry.stages && ["Queued", "Running", "Analysing", "Coordinating", "Validating", "Replanning"].includes(entry.status));
-      if (running || Date.now() - last >= 2200) { last = Date.now(); sync(); }
-    }, 575);
+      if (running || Date.now() - last >= SWARM_POLL_IDLE_MS) { last = Date.now(); sync(); }
+    }, SWARM_POLL_ACTIVE_MS);
     window.addEventListener("focus", sync);
     document.addEventListener("visibilitychange", sync);
     return () => {
@@ -122,6 +124,30 @@ export function Shell({ children }: { children: ReactNode }) {
       document.removeEventListener("visibilitychange", sync);
     };
   }, []);
+
+  useEffect(() => {
+    if (!hydrated || !preferences.operationId) return;
+    const controller = new AbortController();
+    const pollWeather = async () => {
+      if (document.hidden) return;
+      try {
+        const res = await fetch("/api/intelligence", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({ action: "weather", incidentId: preferences.operationId }),
+        });
+        if (!res.ok) return;
+        const data = await res.json() as { weather?: { state: string; current?: { temperature_2m: number } }; risk?: { level: string } };
+        if (!controller.signal.aborted && data.weather) {
+          setWeatherBadge({ temp: data.weather.current?.temperature_2m, state: data.weather.state, level: data.risk?.level });
+        }
+      } catch { /* Keep last weather reading */ }
+    };
+    void pollWeather();
+    const timer = window.setInterval(() => void pollWeather(), WEATHER_CACHE_TTL_MS);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [hydrated, preferences.operationId]);
 
   useEffect(() => {
     if (!toast) return;
@@ -141,7 +167,7 @@ export function Shell({ children }: { children: ReactNode }) {
   return <div className={`shell ${collapsed ? "is-collapsed" : ""} ${mobile ? "mobile-open" : ""} ${preferences.compact ? "is-compact" : ""}`}>
     <a className="skip-link" href="#main-content">Skip to content</a>
     {mobile && <button className="mobile-backdrop" type="button" aria-label="Close navigation" onClick={() => setMobile(false)} />}
-    <aside className="sidebar">
+    <aside className="sidebar" aria-label="Primary sidebar">
       <div className="sidebar-brand">
         <Link href="/" className="brand" title="Saarthi — Guiding relief through uncertainty" onClick={() => { setMobile(false); clearFocus(); }}>
           <BrandMark /><span className="brand-copy"><strong>Saarthi</strong><small>Emergency Logistics</small></span>
@@ -170,7 +196,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
     </aside>
     <div className="main-shell">
-      <header className="topbar" inert={!hydrated}>
+      <header className="topbar" aria-label="Workspace header" inert={!hydrated}>
         <IconButton className="mobile-menu" label="Open navigation" onClick={() => setMobile(true)}><Menu size={20} /></IconButton>
         <div className="top-operation">
           <span className="top-operation-icon"><OperationIcon size={16} aria-hidden /></span>
@@ -179,6 +205,9 @@ export function Shell({ children }: { children: ReactNode }) {
         <span className={`top-operational ${connectionError ? "is-error" : ""}`}>
           <i /> {connectionError ? "Reconnecting" : hydrated ? "Database synced" : "Connecting"}
         </span>
+        {weatherBadge && <span className="top-operational" title={`Continuous Open-Meteo weather monitor (${weatherBadge.state})`}>
+          <CloudRain size={13} aria-hidden /> {weatherBadge.temp !== undefined ? `${weatherBadge.temp}°C` : "Weather"} · {weatherBadge.level ?? weatherBadge.state}
+        </span>}
         <div className="top-spacer" />
         <Badge tone="amber"><FlaskConical size={12} aria-hidden /> Simulated Exercise</Badge>
         <button className="global-search" type="button" title="Search operations (Ctrl+K)" aria-keyshortcuts="Control+K Meta+K" onClick={() => setSearch(true)}>
