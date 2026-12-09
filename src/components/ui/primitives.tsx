@@ -2,13 +2,13 @@
 
 import * as Dialog from "@radix-ui/react-dialog";
 import { ChevronDown, Search, X } from "lucide-react";
-import type { ButtonHTMLAttributes, ReactNode, SelectHTMLAttributes } from "react";
+import { useRef, type ButtonHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from "react";
 
 const tones: Record<string, string> = {
   Critical: "red", High: "amber", Medium: "sky", Low: "muted", Active: "teal", Available: "teal", Delivered: "teal",
   Complete: "teal", Approved: "teal", Fulfilled: "teal", Responding: "teal", Operational: "teal", Closed: "muted",
   "In progress": "sky", "In transit": "sky", Dispatched: "sky", Assigned: "sky", Running: "sky", Proposed: "sky",
-  Breakdown: "red", Blocked: "red", Failed: "red", "Pending approval": "amber", "Needs review": "amber", Paused: "amber",
+  Breakdown: "red", Blocked: "red", Failed: "red", "Pending approval": "amber", "Needs review": "amber", Paused: "amber", Delayed: "amber", "Replanning required": "amber",
   Alternative: "violet", Original: "sky", Monitoring: "sky", Contained: "teal", Open: "muted", Simulation: "amber",
 };
 
@@ -24,13 +24,18 @@ export function IconButton({ label, className = "", children, ...props }: Button
   return <button type="button" className={`icon-button ${className}`} aria-label={label} title={label} {...props}>{children}</button>;
 }
 
-export function Modal({ open, onClose, title, description, children, drawer = false }: {
-  open: boolean; onClose: () => void; title: string; description?: string; children: ReactNode; drawer?: boolean;
+export function Modal({ open, onClose, title, description, children, drawer = false, focusInput = false }: {
+  open: boolean; onClose: () => void; title: string; description?: string; children: ReactNode; drawer?: boolean; focusInput?: boolean;
 }) {
+  const content = useRef<HTMLDivElement>(null);
   return <Dialog.Root open={open} onOpenChange={value => { if (!value) onClose(); }}>
     <Dialog.Portal>
       <Dialog.Overlay className="dialog-overlay" />
-      <Dialog.Content className={`dialog-content ${drawer ? "drawer" : ""}`} {...(!description ? { "aria-describedby": undefined } : {})}>
+      <Dialog.Content ref={content} className={`dialog-content ${drawer ? "drawer" : ""}`} {...(!description ? { "aria-describedby": undefined } : {})}
+        onOpenAutoFocus={event => {
+          const input = focusInput ? content.current?.querySelector("input") : undefined;
+          if (input) { event.preventDefault(); input.focus(); }
+        }}>
         <div className="dialog-header">
           <div><Dialog.Title>{title}</Dialog.Title>{description && <Dialog.Description>{description}</Dialog.Description>}</div>
           <Dialog.Close asChild><IconButton label="Close dialog"><X size={18} /></IconButton></Dialog.Close>

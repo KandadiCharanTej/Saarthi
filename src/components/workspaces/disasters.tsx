@@ -27,7 +27,8 @@ export function Disasters() {
   const timeline = scenario.events.filter(event => event.entityId === selected?.id);
   return <>
     <PageHeader title="Disaster Intelligence" description="Monitor incidents, affected areas, infrastructure disruptions, and response priorities."
-      action={<Button variant="primary" onClick={() => edit({ kind: "incident" })}><Plus size={16} /> Create Emergency</Button>} />
+      action={<><Button onClick={() => edit({ kind: "region" })}><Plus size={16} /> Add region</Button>
+        <Button variant="primary" onClick={() => edit({ kind: "incident" })}><Plus size={16} /> Create Emergency</Button></>} />
     <SummaryStrip items={[{ label: "Active incidents", value: active.length }, { label: "Critical incidents", value: active.filter(entry => entry.severity === "Critical").length }, {
       label: "Affected regions", value: new Set(active.flatMap(entry => entry.regionIds)).size,
     }, { label: "Weather source", value: "Simulated", detail: "Scenario bulletins" }]} />
@@ -55,7 +56,11 @@ export function Disasters() {
           <Detail label="Risk indicators">{selected.risk || "No risks recorded"}</Detail>
           <Detail label="Infrastructure disruptions">{selected.infrastructure || "No disruptions recorded"}</Detail></Details>
         <div className="notice"><Radio size={17} /><div><strong>Recommended response priority</strong><p>{selected.recommendation || "No recommendation recorded"}</p></div></div>
-        <section><h3>Affected relief camps</h3><ul className="plain-list">{campList.map(camp => <li key={camp.id}>{camp.name}<small>{formatNumber(camp.capacity)} capacity</small></li>)}</ul>{!campList.length && <p className="muted">No linked camps.</p>}</section>
+        <section><h3>Affected relief camps</h3><ul className="plain-list">{campList.map(camp => <li key={camp.id}>
+          <button type="button" className="record-link" onClick={() => { focus.close(); edit({ kind: "camp", id: camp.id }); }}>{camp.name}</button>
+          <small>{formatNumber(camp.occupancy ?? 0)} / {formatNumber(camp.capacity)} · {camp.access ?? "Open"}</small></li>)}</ul>
+          {!campList.length && <p className="muted">No linked camps.</p>}
+          <Button disabled={!selected.regionIds.length} onClick={() => { focus.close(); edit({ kind: "camp", incidentId: selected.id }); }}><Plus size={15} /> Add relief camp</Button></section>
         <section><h3>Incident timeline</h3><Timeline events={timeline.length ? [...timeline].reverse() : [{ id: selected.id, title: selected.status, detail: "Latest scenario incident update", time: selected.updated, severity: selected.severity }]} /></section>
         <div className="dialog-actions">
           <Button disabled={preferences.operationId === selected.id} onClick={() => { update({ operationId: selected.id }); notify("Active operation updated"); }}><Crosshair size={15} /> Set active operation</Button>

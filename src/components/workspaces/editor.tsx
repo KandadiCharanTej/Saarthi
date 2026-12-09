@@ -5,14 +5,14 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Badge, Button, Field, IconButton, Modal, Select } from "@/components/ui/primitives";
 import { center, resources } from "@/data/scenario";
 import { formatNumber, getResource, stockLevels } from "@/lib/operations";
-import { incidentSchema, inventorySchema, orderSchema, requestSchema, supplierSchema, vehicleSchema } from "@/lib/validation";
+import { campSchema, incidentSchema, inventorySchema, orderSchema, regionSchema, requestSchema, supplierSchema, vehicleSchema } from "@/lib/validation";
 import { useInterface, type Editor } from "@/store/interface";
 import { useOperations } from "@/store/operations";
 import { incidentStatuses, incidentTypes, priorities, vehicleStatuses, vehicleTypes } from "@/types/operations";
 import type { Coordinates, ItemQuantity, ResourceId } from "@/types/operations";
 
 const names: Record<Editor["kind"], string> = {
-  incident: "emergency", request: "relief request", supplier: "supplier", vehicle: "vehicle", inventory: "inventory", order: "relief order",
+  incident: "emergency", request: "relief request", supplier: "supplier", vehicle: "vehicle", inventory: "inventory", order: "relief order", camp: "relief camp", region: "affected region",
 };
 
 function Choice({ label, name, values, active, placeholder }: { label: string; name: string; values: readonly string[]; active?: string; placeholder?: string }) {
@@ -64,9 +64,14 @@ function EditorForm({ editor, close }: { editor: Editor; close: () => void }) {
   const request = scenario.requests.find(entry => entry.id === id);
   const supplier = scenario.suppliers.find(entry => entry.id === id);
   const vehicle = scenario.vehicles.find(entry => entry.id === id);
-  const [inventoryResource, setInventoryResource] = useState<ResourceId>("water");
-  const [orderRequestId, setOrderRequestId] = useState(editor.kind === "order" ? editor.requestId ?? "" : "");
+  const region = scenario.regions.find(entry => entry.id === id);
+  const camp = scenario.camps.find(entry => entry.id === id);
+  const existingOrder = scenario.orders.find(entry => entry.id === id);
+  const [campIncident, setCampIncident] = useState(camp?.incidentId ?? (editor.kind === "camp" ? editor.incidentId : undefined) ?? preferences.operationId);
+  const [inventoryResource, setInventoryResource] = useState<ResourceId>(editor.kind === "inventory" ? editor.resource ?? "water" : "water");
+  const [orderRequestId, setOrderRequestId] = useState(editor.kind === "order" ? existingOrder?.requestId ?? editor.requestId ?? "" : "");
   const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
   const sourceRequest = scenario.requests.find(entry => entry.id === orderRequestId);
   const stock = stockLevels(scenario, id ?? "", inventoryResource);
   const incidents = (active?: string) => <Field label="Emergency incident"><Select name="incidentId" defaultValue={active ?? preferences.operationId} required>
@@ -89,13 +94,42 @@ function EditorForm({ editor, close }: { editor: Editor; close: () => void }) {
       <fieldset className="check-list"><legend>Affected regions</legend>{scenario.regions.map(region => <label key={region.id}><input type="checkbox" name="regionIds" value={region.id} defaultChecked={incident?.regionIds.includes(region.id)} />{region.name}</label>)}</fieldset>
       <div className="form-grid"><TextField name="risk" label="Risk indicators" value={incident?.risk} required={false} />
         <TextField name="infrastructure" label="Infrastructure disruptions" value={incident?.infrastructure} required={false} /></div>
+      <Field label="Description"><textarea name="description" maxLength={250} defaultValue={incident?.description} /></Field>
       <Field label="Recommended response priority"><textarea name="recommendation" maxLength={250} defaultValue={incident?.recommendation} /></Field></>;
+      break;
+    case "region":
+      fields = <div className="form-grid"><TextField label="Region name" name="name" value={region?.name} />
+        <TextField label="Affected population" name="population" type="number" min={0} value={region?.population ?? 0} />
+        <LocationFields location={region?.location} />
+        <TextField label="Radius (m)" name="radius" type="number" min={1} value={region?.radius ?? 1200} />
+        {priority(region?.severity, "Severity", "severity")}
+        <Choice label="Accessibility" name="access" values={["Open", "Restricted", "Closed"]} active={region?.access} />
+        <TextField label="Infrastructure condition" name="infrastructure" value={region?.infrastructure} required={false} />
+      </div>;
+      break;
+    case "camp":
+      fields = <div className="form-grid"><TextField label="Camp name" name="name" value={camp?.name} />
+        <Field label="Emergency incident"><Select name="incidentId" value={campIncident} onChange={event => setCampIncident(event.target.value)} required>
+          {scenario.incidents.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+        </Select></Field>
+        <Field label="Affected region"><Select key={campIncident} name="regionId" defaultValue={camp?.regionId ?? ""} required>
+          <option value="" disabled>Choose an incident region</option>
+          {scenario.regions.filter(entry => scenario.incidents.find(incident => incident.id === campIncident)?.regionIds.includes(entry.id)).map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+        </Select></Field>
+        <LocationFields location={camp?.location} />
+        <TextField label="Capacity" name="capacity" type="number" min={1} value={camp?.capacity ?? 500} />
+        <TextField label="Current occupancy" name="occupancy" type="number" min={0} value={camp?.occupancy ?? 0} />
+        <Choice label="Accessibility" name="access" values={["Open", "Restricted", "Closed"]} active={camp?.access} />
+        {priority(camp?.priority)}
+      </div>;
       break;
     case "request":
       fields = <><div className="form-grid">{incidents(request?.incidentId)}
         <Field label="Relief camp"><Select name="campId" defaultValue={request?.campId ?? ""} required><option value="" disabled>Choose camp</option>
           {scenario.camps.map(camp => <option key={camp.id} value={camp.id}>{camp.name}</option>)}
         </Select></Field>{priority(request?.priority)}
+        <TextField name="deadline" label="Required by (local time)" type="datetime-local"
+          value={request?.deadline ? new Date(Date.parse(request.deadline) - new Date(request.deadline).getTimezoneOffset() * 60_000).toISOString().slice(0, 16) : undefined} required={false} />
       </div><ItemFields initial={request?.items ?? []} /></>;
       break;
     case "supplier":
@@ -105,6 +139,7 @@ function EditorForm({ editor, close }: { editor: Editor; close: () => void }) {
         <LocationFields location={supplier?.location} />
         <TextField name="reliability" label="Reliability (%)" value={supplier?.reliability ?? 90} type="number" min={0} max={100} />
         <TextField name="contact" label="Contact" value={supplier?.contact} required={false} />
+        <Choice label="Warehouse accessibility" name="access" values={["Open", "Restricted", "Closed"]} active={supplier?.access} />
         <label className="checkbox"><input type="checkbox" name="available" defaultChecked={supplier?.available ?? true} /> Available for allocation</label>
       </div>;
       break;
@@ -114,6 +149,8 @@ function EditorForm({ editor, close }: { editor: Editor; close: () => void }) {
           {resources.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </Select></Field>
         <TextField key={inventoryResource} name="total" label={`New stock total (${getResource(inventoryResource).unit})`} type="number" min={stock.reserved} max={1_000_000} value={stock.total} />
+        <TextField key={`${inventoryResource}-threshold`} name="lowStock" label="Low-stock threshold" type="number" min={0} max={1_000_000}
+          value={supplier?.inventory.find(row => row.resource === inventoryResource)?.lowStock ?? 50} />
       </div><p className="muted">{formatNumber(stock.reserved)} reserved · {formatNumber(stock.available)} available</p></>;
       break;
     case "vehicle":
@@ -133,46 +170,52 @@ function EditorForm({ editor, close }: { editor: Editor; close: () => void }) {
           <option value="" disabled>Choose request</option>{scenario.requests.map(entry =>
             <option key={entry.id} value={entry.id}>{entry.id} · {scenario.camps.find(camp => camp.id === entry.campId)?.name}</option>)}
         </Select></Field>
-        <Field label="Supplier"><Select name="supplierId" defaultValue="" required><option value="" disabled>Choose supplier</option>
+        <Field label="Supplier"><Select name="supplierId" defaultValue={existingOrder?.supplierId ?? ""} required><option value="" disabled>Choose supplier</option>
           {scenario.suppliers.map(entry => <option key={entry.id} value={entry.id} disabled={!entry.available}>{entry.name}</option>)}
         </Select></Field>
-        <Choice key={orderRequestId} name="priority" label="Priority" values={priorities} active={sourceRequest?.priority ?? "High"} />
-        <TextField name="etaMinutes" label="Estimated travel time (min)" type="number" min={1} max={1440} value={45} />
-      </div><ItemFields key={orderRequestId} initial={[]} allowed={sourceRequest?.items.map(item => item.resource) ?? []} />
+        <Choice key={orderRequestId} name="priority" label="Priority" values={priorities} active={existingOrder?.priority ?? sourceRequest?.priority ?? "High"} />
+        <TextField name="etaMinutes" label="Estimated travel time (min)" type="number" min={1} max={1440} value={existingOrder?.etaMinutes ?? 45} />
+      </div><ItemFields key={orderRequestId} initial={existingOrder?.requestId === orderRequestId ? existingOrder?.items ?? [] : []} allowed={sourceRequest?.items.map(item => item.resource) ?? []} />
       <p className="notice"><Badge tone="amber">Human approval</Badge> New orders begin as drafts.</p></>;
       break;
   }
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (saving) return;
     const data = new FormData(event.currentTarget);
+    const deadline = data.get("deadline");
     const raw = { ...Object.fromEntries(data), location: [data.get("lat"), data.get("lng")],
       regionIds: data.getAll("regionIds"), available: data.has("available"),
+      deadline: deadline ? new Date(String(deadline)).toISOString() : undefined,
       items: data.getAll("item-resource").map((resource, index) => ({ resource, quantity: data.getAll("item-quantity")[index] })),
     };
     const save = () => {
       switch (editor.kind) {
         case "incident": { const result = incidentSchema.parse(raw); return state.saveIncident(result, id); }
+        case "region": { const result = regionSchema.parse(raw); return state.saveRegion(result, id); }
+        case "camp": { const result = campSchema.parse(raw); return state.saveCamp(result, id); }
         case "request": { const result = requestSchema.parse(raw); return state.saveRequest(result, id); }
         case "supplier": { const result = supplierSchema.parse(raw); return state.saveSupplier(result, id); }
         case "inventory": { const result = inventorySchema.parse(raw); return state.saveInventory(editor.id, result); }
         case "vehicle": { const result = vehicleSchema.parse(raw); return state.saveVehicle(result, id); }
-        case "order": { const result = orderSchema.parse(raw); return state.createOrder(result); }
+        case "order": { const result = orderSchema.parse(raw); return state.createOrder(result, id); }
       }
     };
     try {
-      const result = save();
+      setSaving(true);
+      const result = await save();
       if (!result.ok) { setError(result.message); return; }
       state.notify(result.message);
       close();
     } catch (issue) {
       const message = (issue as { issues?: { path: PropertyKey[]; message: string }[] }).issues?.[0];
       setError(message ? `${String(message.path[0] ?? "Form")} · ${message.message}` : "The record could not be saved.");
-    }
+    } finally { setSaving(false); }
   }
 
   return <form className="dialog-body editor-form" onSubmit={submit}>{fields}{error && <p className="form-error" role="alert">{error}</p>}
-    <div className="dialog-actions"><Button onClick={close}>Cancel</Button><Button type="submit" variant="primary">{editor.kind === "inventory" ? "Save stock adjustment" : editor.kind === "order" ? "Create draft order" : id ? "Save changes" : "Create record"}</Button></div>
+    <div className="dialog-actions"><Button onClick={close}>Cancel</Button><Button type="submit" variant="primary" disabled={saving}>{saving ? "Saving…" : editor.kind === "inventory" ? "Save stock adjustment" : id ? "Save changes" : editor.kind === "order" ? "Create draft order" : "Create record"}</Button></div>
   </form>;
 }
 

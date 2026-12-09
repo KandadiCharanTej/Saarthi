@@ -73,8 +73,8 @@ export default function LeafletMap({ entries, onSelect, selectedId, target, rese
 }) {
   return <MapContainer center={mapCenter} zoom={12} minZoom={5} maxZoom={18} zoomControl scrollWheelZoom={false}
     className="leaflet-stage" attributionControl>
-    <TileLayer url="https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png" maxZoom={19}
-      attribution={'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'}
+    <TileLayer url="https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png" maxZoom={20}
+      attribution={'&copy; <a href="https://stadiamaps.com/attribution/">Stadia Maps</a> &copy; <a href="https://openmaptiles.org/">OpenMapTiles</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}
       eventHandlers={{ tileerror: onTileError, tileload: onTilesLoad }} />
     <ViewControls target={target} reset={reset} resize={expanded} initialCenter={mapCenter} initialZoom={12} />
     {entries.filter(entry => entry.type === "risk").map(entry => <Polygon key={entry.id} positions={floodShape(entry.location, entry.radius ?? 1300)}

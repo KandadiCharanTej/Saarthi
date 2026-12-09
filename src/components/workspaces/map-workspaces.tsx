@@ -91,10 +91,12 @@ export function Fleet() {
 
 export function Routes() {
   const scenario = useOperations(state => state.scenario);
+  const calculate = useOperations(state => state.planRoutes);
   const focus = useWorkspaceFocus("/routes");
   const showSimulation = useInterface(state => state.showSimulation);
   const [origin, setOrigin] = useState<string>();
   const [destination, setDestination] = useState<string>();
+  const [planning, setPlanning] = useState(false);
   const external = scenario.routes.find(route => route.id === focus.id);
   const supplierId = origin ?? external?.supplierId ?? "SUP-01";
   const campId = destination ?? external?.campId ?? "CAMP-01";
@@ -117,6 +119,12 @@ export function Routes() {
           <option value="">All destinations</option>{scenario.camps.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </Select></Field>
         {originSupplier && destinationCamp && <span className="route-direct-distance">{distanceKm(originSupplier.location, destinationCamp.location).toFixed(1)} km straight-line distance</span>}
+        <Button className="self-end" variant="primary" disabled={!supplierId || !campId || planning} onClick={async () => {
+          setPlanning(true);
+          const result = await calculate(supplierId, campId);
+          if (result.ok && result.id) focus.open(result.id);
+          setPlanning(false);
+        }}><GitBranch size={16} /> {planning ? "Calculating…" : "Calculate simulated routes"}</Button>
       </div>
     </Panel>
     <div className="map-workspace-grid workspace-panel">

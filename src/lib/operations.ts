@@ -7,22 +7,26 @@ export const formatTime = (time: string) => new Intl.DateTimeFormat("en-GB", { h
 export const formatDate = (time: string) => new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" }).format(new Date(time));
 export const getResource = (id: ResourceId) => resources.find(resource => resource.id === id)!;
 export const percent = (part: number, total: number) => total ? Math.round((part / total) * 100) : 0;
-export const reserveStatuses: OrderStatus[] = ["Approved", "Assigned", "Dispatched", "In transit"];
-export const dispatchStatuses: OrderStatus[] = ["Dispatched", "In transit"];
+export const reserveStatuses: OrderStatus[] = ["Approved", "Assigned", "Dispatched", "In transit", "Delayed", "Replanning required", "Blocked"];
+export const dispatchStatuses: OrderStatus[] = ["Dispatched", "In transit", "Delayed", "Replanning required", "Blocked"];
 export const activeVehicleStatuses: VehicleStatus[] = ["Available", "Assigned", "In transit"];
 export const transitions: Record<OrderStatus, OrderStatus[]> = {
   Draft: ["Pending approval", "Cancelled"],
   "Pending approval": ["Approved", "Cancelled"],
   Approved: ["Assigned", "Cancelled"],
   Assigned: ["Dispatched", "Cancelled"],
-  Dispatched: ["In transit", "Cancelled"],
-  "In transit": ["Delivered", "Cancelled"],
+  Dispatched: ["In transit", "Delayed"],
+  "In transit": ["Delivered", "Delayed"],
+  Delayed: ["In transit"],
+  "Replanning required": ["Cancelled"],
+  Blocked: ["Cancelled"],
   Delivered: [],
   Cancelled: [],
 };
 export const transitionLabels: Partial<Record<OrderStatus, string>> = {
   "Pending approval": "Request approval", Approved: "Approve order", Assigned: "Assign vehicle",
   Dispatched: "Dispatch order", "In transit": "Start transit", Delivered: "Confirm delivery", Cancelled: "Cancel order",
+  Delayed: "Report delay",
 };
 
 export function distanceKm(a: Coordinates, b: Coordinates) {
@@ -40,11 +44,11 @@ export function stockLevels(scenario: Scenario, supplierId: string, resource: Re
   const supplier = scenario.suppliers.find(entry => entry.id === supplierId);
   const total = supplier?.inventory.find(row => row.resource === resource)?.total ?? 0;
   const reserved = scenario.orders
-    .filter(order => order.supplierId === supplierId && reserveStatuses.includes(order.status))
+    .filter(order => order.supplierId === supplierId && !order.stockIssued && reserveStatuses.includes(order.status))
     .flatMap(order => order.items)
     .reduce((sum, item) => item.resource === resource ? sum + item.quantity : sum, 0);
   const unreserved = Math.max(0, total - reserved);
-  return { total, reserved, unreserved, available: supplier?.available ? unreserved : 0 };
+  return { total, reserved, unreserved, available: supplier?.available && supplier.access !== "Closed" ? unreserved : 0 };
 }
 
 export function requestLevels(scenario: Scenario, requestId: string, resource: ResourceId, excludeId?: string) {
@@ -94,7 +98,7 @@ export function metrics(scenario: Scenario, operationId: string) {
     inventory: supply.reduce((sum, row) => sum + row.available, 0),
     vehicles: scenario.vehicles.filter(vehicle => activeVehicleStatuses.includes(vehicle.status)),
     engaged: scenario.vehicles.filter(vehicle => ["Assigned", "In transit"].includes(vehicle.status)),
-    transit: scenario.orders.filter(order => dispatchStatuses.includes(order.status)),
+    transit: scenario.orders.filter(order => dispatchStatuses.includes(order.status) && (order.stockIssued || ["Dispatched", "In transit", "Delayed"].includes(order.status))),
     delivered: scenario.orders.filter(order => order.status === "Delivered"),
     pending: scenario.orders.filter(order => order.status === "Pending approval"),
     fulfilment: percent(supply.reduce((sum, row) => sum + row.delivered, 0), supply.reduce((sum, row) => sum + row.required, 0)),

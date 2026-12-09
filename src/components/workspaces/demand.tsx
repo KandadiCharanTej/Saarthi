@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Badge, Button, DataTable, Detail, Details, Filter, Modal, PageHeader, Panel, Progress, SearchBox } from "@/components/ui/primitives";
 import { formatDate, formatNumber, formatTime, getResource, requestLevels, requestProgress } from "@/lib/operations";
+import { assessDemand, rankSuppliers } from "@/lib/planning";
 import { useOperations } from "@/store/operations";
 import { useInterface } from "@/store/interface";
 import { priorities } from "@/types/operations";
@@ -14,6 +15,7 @@ export function Demand() {
   const params = useSearchParams();
   const scenario = useOperations(state => state.scenario);
   const edit = useInterface(state => state.edit);
+  const runCoordination = useOperations(state => state.runCoordination);
   const focus = useWorkspaceFocus("/demand");
   const [query, setQuery] = useState("");
   const [priorityFilter, setPriority] = useState<string | null>(null);
@@ -24,6 +26,8 @@ export function Demand() {
     progress: requestProgress(scenario, request.id),
   }));
   const selected = requests.find(entry => entry.id === focus.id);
+  const assessment = selected ? assessDemand(scenario, selected) : undefined;
+  const [planning, setPlanning] = useState(false);
   const shown = requests.filter(request => contains(query, request.id, request.camp?.name, scenario.regions.find(region => request.camp?.regionId === region.id)?.name, ...request.items.map(item => getResource(item.resource).name)) &&
     (!priority || request.priority === priority) && (!status || request.progress.status === status));
   return <>
@@ -47,20 +51,32 @@ export function Demand() {
     </Panel>
     <Modal open={!!selected} onClose={focus.close} title={selected?.id ?? "Relief request"} description={selected?.camp?.name} drawer>
       {selected && <div className="dialog-body detail-body">
-        <div className="inline-actions"><Badge dot>{selected.priority}</Badge><Badge>{selected.progress.status}</Badge></div>
+        <div className="inline-actions"><Badge dot>{selected.priority}</Badge><Badge>{selected.progress.status}</Badge>{assessment && <Badge tone="sky">Priority score {assessment.score}/100</Badge>}</div>
+        {assessment && <div className="notice"><div><strong>Demand assessment</strong><p>{assessment.explanation}</p><p>Quantity estimates use camp occupancy and configurable scenario planning assumptions.</p></div></div>}
         <Details><Detail label="Incident">{scenario.incidents.find(entry => entry.id === selected.incidentId)?.name}</Detail>
           <Detail label="Region">{scenario.regions.find(region => region.id === selected.camp?.regionId)?.name}</Detail>
           <Detail label="Created">{formatDate(selected.created)} · {formatTime(selected.created)} IST</Detail>
+          <Detail label="Delivery deadline">{selected.deadline ? `${formatDate(selected.deadline)} · ${formatTime(selected.deadline)} IST` : "None set"}</Detail>
           <Detail label="Fulfilment">{selected.progress.progress}%<Progress value={selected.progress.progress} label="Delivered percentage" /></Detail></Details>
         <section><h3>Requested resources</h3><div className="request-items">{selected.items.map(item => {
           const resource = getResource(item.resource);
           const row = requestLevels(scenario, selected.id, resource.id);
+          const suppliers = rankSuppliers(scenario, selected, resource.id, Math.max(0, row.remaining - row.reserved)).slice(0, 3);
+          const estimate = assessment?.rows.find(entry => entry.resource === resource.id)?.planningEstimate;
           return <div className="request-item" key={item.resource}><strong>{resource.name} <span>({resource.unit})</span></strong>
             <Details><Detail label="Required">{formatNumber(row.required)}</Detail><Detail label="Delivered">{formatNumber(row.delivered)}</Detail>
               <Detail label="Reserved">{formatNumber(row.reserved)}</Detail><Detail label="Available stock">{formatNumber(row.available)}</Detail>
-              <Detail label="Remaining">{formatNumber(row.remaining)}</Detail><Detail label="Stock shortage"><span className={row.shortage ? "text-amber" : ""}>{formatNumber(row.shortage)}</span></Detail></Details></div>;
+              <Detail label="Remaining">{formatNumber(row.remaining)}</Detail><Detail label="Stock shortage"><span className={row.shortage ? "text-amber" : ""}>{formatNumber(row.shortage)}</span></Detail>
+              <Detail label="Planning estimate">{estimate === undefined ? "—" : formatNumber(estimate)}</Detail></Details>
+            {suppliers.length > 0 && <ul className="plain-list">{suppliers.map(supplier => <li key={supplier.supplierId} title={supplier.reason}>
+              <span>{supplier.name}<small className="block">{supplier.kilometers.toFixed(1)} km straight-line · score {supplier.score}</small></span><small>{formatNumber(supplier.available)} available</small>
+            </li>)}</ul>}</div>;
         })}</div></section>
-        <div className="dialog-actions"><Button onClick={() => { const id = selected.id; focus.close(); edit({ kind: "request", id }); }}><Pencil size={15} /> Edit request</Button>
+        <div className="dialog-actions"><Button disabled={planning || !assessment?.unallocated} onClick={async () => {
+          setPlanning(true);
+          await runCoordination(selected.incidentId, selected.id);
+          setPlanning(false);
+        }}>{planning ? "Calculating…" : "Plan allocations"}</Button><Button onClick={() => { const id = selected.id; focus.close(); edit({ kind: "request", id }); }}><Pencil size={15} /> Edit request</Button>
           <Button variant="primary" disabled={selected.progress.status === "Fulfilled"} onClick={() => { const requestId = selected.id; focus.close(); edit({ kind: "order", requestId }); }}><ClipboardPlus size={15} /> Draft order</Button></div>
       </div>}
     </Modal>

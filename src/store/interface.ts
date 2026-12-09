@@ -1,10 +1,12 @@
 "use client";
 
 import { create } from "zustand";
+import type { ResourceId } from "@/types/operations";
 export type Editor =
-  | { kind: "incident" | "request" | "supplier" | "vehicle"; id?: string }
-  | { kind: "inventory"; id: string }
-  | { kind: "order"; requestId?: string };
+  | { kind: "incident" | "request" | "supplier" | "vehicle" | "region"; id?: string }
+  | { kind: "camp"; id?: string; incidentId?: string }
+  | { kind: "inventory"; id: string; resource?: ResourceId }
+  | { kind: "order"; requestId?: string; id?: string };
 
 interface InterfaceStore {
   editor: Editor | null;

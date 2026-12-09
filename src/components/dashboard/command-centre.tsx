@@ -17,7 +17,7 @@ function SwarmBrief() {
   const updates = [...scenario.executions].reverse().slice(0, 3);
   const event = scenario.events[0];
   return <Panel className="swarm-brief" title={<><span className="panel-icon violet"><Workflow size={16} /></span> AI Intelligence</>}
-    action={<Badge tone={scenario.swarmStatus === "Running" ? "sky" : "teal"} dot>{scenario.swarmStatus}</Badge>}>
+    action={<Badge tone="sky" dot>{scenario.workflows?.filter(entry => entry.stages).at(-1)?.status ?? "Idle"}</Badge>}>
     <div className="brief-body">
       <div className="brief-state"><span><span className="status-dot" /> {agents.length} specialist agents</span><small>DEMO ACTIVITY</small></div>
       <div className="agent-lines">{updates.map(entry => <div className="agent-line" key={entry.id}>

@@ -1,4 +1,4 @@
-import type { Agent, AgentExecution, Coordinates, ItemQuantity, OrderStatus, Priority, Resource, Scenario, Vehicle } from "@/types/operations";
+import type { Agent, AgentExecution, Coordinates, ItemQuantity, OrderStatus, Resource, Scenario, Vehicle } from "@/types/operations";
 import { priorities, resourceIds, vehicleTypes } from "@/types/operations";
 
 export const operationName = "Operation SafeReach";
@@ -67,12 +67,24 @@ const suppliers = warehouses.map((warehouse, index) => ({
   })),
 }));
 const vehicleStates: Vehicle["status"][] = ["In transit", "In transit", "Assigned", "Assigned", "Available", "Available", "Available", "Available", "Delivered", "Delivered", "Breakdown", "Unavailable"];
+const vehiclePositions: { area: string; location: Coordinates }[] = [
+  { area: "Tarnaka", location: [17.420, 78.539] },
+  { area: "Somajiguda", location: [17.422, 78.452] },
+  { area: "Attapur", location: [17.369, 78.433] },
+  { area: "Balanagar", location: [17.473, 78.448] },
+  { area: "Dilsukhnagar", location: [17.364, 78.533] },
+  { area: "Saroornagar", location: [17.343, 78.529] },
+  { area: "Ramnagar", location: [17.416, 78.504] },
+  { area: "Koti", location: [17.385, 78.481] },
+  { area: camps[3].name, location: camps[3].location },
+  { area: camps[4].name, location: camps[4].location },
+  { area: "Nampally", location: [17.394, 78.464] },
+  { area: "Begumpet", location: [17.444, 78.463] },
+];
 const vehicles = vehicleStates.map((status, index): Vehicle => {
-  const place = index === 0 ? { area: "Tarnaka", location: [17.420, 78.539] as Coordinates } :
-    index === 1 ? { area: "Somajiguda", location: [17.422, 78.452] as Coordinates } : warehouses[index % warehouses.length];
   return {
     id: `RS-${String(index + 1).padStart(3, "0")}`, type: vehicleTypes[index % vehicleTypes.length], capacity: [4500, 2200, 650, 1600, 1300][index % 5],
-    driver: `Demo operator ${String(index + 1).padStart(2, "0")}`, status, updated: seedTime, ...place,
+    driver: `Demo operator ${String(index + 1).padStart(2, "0")}`, status, updated: seedTime, ...vehiclePositions[index],
   };
 });
 

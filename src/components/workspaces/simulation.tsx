@@ -13,10 +13,15 @@ export function PlanComparison({ comparison }: { comparison?: Scenario["comparis
   const { original, revised, approved } = comparison;
   const delta = revised.minutes - original.minutes;
   return <div className="comparison">
-    <div><small>Original plan</small><strong>{original.name}</strong><b>{original.minutes} min</b><span>{original.fulfilment}% camp fulfilment · {original.utilisation}% fleet use</span></div>
-    <div><small>Revised plan</small><strong>{revised.name}</strong><b>{revised.minutes} min</b><span>{revised.fulfilment}% camp fulfilment · {revised.utilisation}% fleet use</span></div>
-    <footer><Badge tone={approved ? "teal" : "amber"}>{approved ? "Human approved" : "Pending review"}</Badge>
-      <span>{delta >= 0 ? "+" : ""}{delta} min ETA · {revised.fulfilment - original.fulfilment} pp fulfilment · {revised.utilisation - original.utilisation} pp utilisation</span></footer>
+    {[original, revised].map((plan, index) => <div key={index}><small>{index ? "Revised plan" : "Original plan"}</small><strong>{plan.name}</strong>
+      <b>{plan.minutes} min{plan.kilometers !== undefined && ` · ${plan.kilometers.toFixed(1)} km`}</b>
+      <span>{plan.fulfilment}% delivered · {plan.utilisation}% fleet in use</span>
+      <span>{plan.shortage?.toLocaleString("en-IN") ?? "—"} unplanned units · {plan.criticalServed ?? 0} critical requests served · {plan.vehicles ?? 0} vehicles in plan</span>
+    </div>)}
+    <footer><Badge tone={approved ? "teal" : comparison.rejected ? "red" : "amber"}>{approved ? "Human approved" : comparison.rejected ? "Rejected" : "Pending review"}</Badge>
+      <span>{delta >= 0 ? "+" : ""}{delta} min estimated transit · {comparison.impacted ?? 0} impacted orders</span></footer>
+    {!!comparison.unresolved?.length && <footer><span className="text-amber">Unresolved · {comparison.unresolved.join(", ")}</span></footer>}
+    {!!comparison.assignments?.length && <footer><span>{comparison.assignments.map(entry => `${entry.orderId} · ${entry.supplierId ?? "Current warehouse"} · ${entry.vehicleId}`).join(" / ")}</span></footer>}
   </div>;
 }
 
@@ -28,13 +33,16 @@ const actions = [
   { type: "vehicle-breakdown", label: "Trigger vehicle breakdown", detail: "Take the vehicle out of service and queue active work for reassignment.", icon: Truck },
   { type: "supplier-shortage", label: "Reduce supplier stock", detail: "Halve available stock and keep existing reservations.", icon: Boxes },
   { type: "critical-request", label: "Add critical relief request", detail: "Request drinking water and shelter kits for a camp.", icon: ListPlus },
+  { type: "delivery-progress", label: "Advance delivery", detail: "Advance a dispatched shipment and update its simulated GPS position.", icon: Truck },
   { type: "replan", label: "Generate revised route", detail: "Build a simulated diversion around a blocked corridor.", icon: GitBranch },
   { type: "approve-plan", label: "Approve revised plan", detail: "Record the operator's approval of the exercise diversion.", icon: ShieldCheck },
+  { type: "reject-plan", label: "Reject revised plan", detail: "Keep affected deliveries in review and retain the rejected proposal.", icon: AlertTriangle },
 ] as const;
 
 function SimulationContent({ close }: { close: () => void }) {
   const [type, setType] = useState<EventType>("start-flood");
   const [target, setTarget] = useState("");
+  const [saving, setSaving] = useState(false);
   const scenario = useOperations(state => state.scenario);
   const operationId = useOperations(state => state.preferences.operationId);
   const run = useOperations(state => state.runSimulation);
@@ -43,22 +51,27 @@ function SimulationContent({ close }: { close: () => void }) {
     : type === "road-block" ? scenario.routes.filter(route => route.status !== "Blocked").map(entry => ({ id: entry.id, label: entry.name }))
     : type === "vehicle-breakdown" ? scenario.vehicles.filter(entry => entry.status !== "Breakdown").map(entry => ({ id: entry.id, label: `${entry.id} · ${entry.type}` }))
     : type === "supplier-shortage" ? scenario.suppliers.filter(entry => entry.available).map(entry => ({ id: entry.id, label: entry.name }))
-    : type === "critical-request" ? scenario.camps.map(entry => ({ id: entry.id, label: entry.name })) : [];
-  const hasTarget = ["demand-surge", "road-block", "vehicle-breakdown", "supplier-shortage", "critical-request"].includes(type);
-  const disabled = (hasTarget && !options.some(entry => entry.id === target)) || (type === "approve-plan" && (!scenario.comparison || scenario.comparison.approved))
-    || (type === "replan" && !scenario.routes.some(route => route.status === "Blocked"));
-  function apply() {
-    switch (type) {
-      case "demand-surge": run({ type, requestId: target }); break;
-      case "road-block": run({ type, restrictionId: target }); break;
-      case "vehicle-breakdown": run({ type, vehicleId: target }); break;
-      case "supplier-shortage": run({ type, supplierId: target }); break;
-      case "critical-request": run({ type, campId: target, incidentId: operationId }); break;
-      default: run({ type });
-    }
+    : type === "critical-request" ? scenario.camps.filter(camp => scenario.incidents.find(incident => incident.id === operationId)?.regionIds.includes(camp.regionId)).map(entry => ({ id: entry.id, label: entry.name }))
+    : type === "delivery-progress" ? scenario.orders.filter(order => ["Dispatched", "In transit"].includes(order.status)).map(order => ({ id: order.id, label: `${order.id} · ${order.status}` })) : [];
+  const hasTarget = ["demand-surge", "road-block", "vehicle-breakdown", "supplier-shortage", "critical-request", "delivery-progress"].includes(type);
+  const disabled = saving || (hasTarget && !options.some(entry => entry.id === target)) || (["approve-plan", "reject-plan"].includes(type) && (!scenario.comparison || scenario.comparison.approved || scenario.comparison.rejected))
+    || (type === "replan" && !scenario.routes.some(route => route.status === "Blocked") && !scenario.orders.some(order => order.status === "Replanning required"));
+  async function apply() {
+    setSaving(true);
+    try {
+      switch (type) {
+        case "demand-surge": await run({ type, requestId: target }); break;
+        case "road-block": await run({ type, restrictionId: target }); break;
+        case "vehicle-breakdown": await run({ type, vehicleId: target }); break;
+        case "supplier-shortage": await run({ type, supplierId: target }); break;
+        case "critical-request": await run({ type, campId: target, incidentId: operationId }); break;
+        case "delivery-progress": await run({ type, orderId: target }); break;
+        case "start-flood": case "replan": case "approve-plan": case "reject-plan": await run({ type }); break;
+      }
+    } finally { setSaving(false); }
   }
   return <div className="dialog-body detail-body">
-    <div className="notice"><LockKeyhole size={17} /> Exercise controls only affect local demonstration records.</div>
+    <div className="notice"><LockKeyhole size={17} /> Exercise controls update the shared demonstration database.</div>
     <div className="simulation-options">{actions.map(entry => <button key={entry.type} type="button" aria-pressed={type === entry.type} onClick={() => { setType(entry.type); setTarget(""); }}>
       <entry.icon size={16} /><span>{entry.label}</span>
     </button>)}</div>

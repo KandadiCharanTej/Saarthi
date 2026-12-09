@@ -4,13 +4,17 @@ import { PackageCheck, Plus, ShieldCheck } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Badge, Button, DataTable, Detail, Details, Field, Filter, Modal, PageHeader, Panel, Progress, SearchBox, Select } from "@/components/ui/primitives";
-import { formatNumber, getResource, metrics, orderContext, orderWeight, transitionLabels, transitions } from "@/lib/operations";
+import { formatNumber, getResource, metrics, orderContext, orderWeight, percent, transitionLabels, transitions } from "@/lib/operations";
+import { routeFeasible } from "@/lib/routing";
 import { useOperations } from "@/store/operations";
 import { useInterface } from "@/store/interface";
 import { orderStatuses, type OrderStatus } from "@/types/operations";
 import { contains, SummaryStrip, Timeline, useWorkspaceFocus } from "./shared";
 
-const journey: Partial<Record<OrderStatus, number>> = { Draft: 0, "Pending approval": 12, Approved: 26, Assigned: 42, Dispatched: 60, "In transit": 80, Delivered: 100 };
+function lifecycleProgress(status: OrderStatus) {
+  const stage = ["Delayed", "Replanning required", "Blocked"].includes(status) ? "In transit" : status;
+  return percent(orderStatuses.indexOf(stage), orderStatuses.indexOf("Delivered"));
+}
 
 export function Orders() {
   const params = useSearchParams();
@@ -24,6 +28,8 @@ export function Orders() {
   const [statusFilter, setStatus] = useState<string | null>(null);
   const status = statusFilter ?? params.get("status") ?? "";
   const [vehicle, setVehicle] = useState("");
+  const [routeId, setRoute] = useState("");
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [confirmation, setConfirmation] = useState<OrderStatus>();
   const counts = metrics(scenario, operationId);
@@ -33,12 +39,18 @@ export function Orders() {
     const context = orderContext(scenario, order);
     return contains(query, order.id, context.camp?.name, context.supplier?.name, context.vehicle?.id, context.incident?.name) && (!status || order.status === status);
   });
-  const availableVehicles = scenario.vehicles.filter(entry => ["Available", "Delivered"].includes(entry.status) && selected && entry.capacity >= orderWeight(selected));
-  function close() { setError(""); setVehicle(""); setConfirmation(undefined); focus.close(); }
-  function advance(next: OrderStatus) {
-    if (!selected) return;
+  const availableVehicles = scenario.vehicles.filter(entry => ["Available", "Delivered"].includes(entry.status) && selected && entry.capacity >= orderWeight(selected) &&
+    (entry.type !== "Ambulance" || selected.items.every(item => ["medicine", "first-aid"].includes(item.resource))));
+  const assignedRoute = scenario.routes.find(route => route.id === selected?.routeId);
+  const candidateRoutes = scenario.routes.filter(route => route.supplierId === detail?.supplier?.id && route.campId === detail?.camp?.id && routeFeasible(route, scenario.restrictions));
+  const suggestedVehicle = availableVehicles.find(entry => entry.id === selected?.suggestedVehicleId)?.id;
+  function close() { setError(""); setVehicle(""); setRoute(""); setConfirmation(undefined); focus.close(); }
+  async function advance(next: OrderStatus) {
+    if (!selected || saving) return;
     if ((next === "Cancelled" || next === "Dispatched") && confirmation !== next) { setConfirmation(next); return; }
-    const result = change(selected.id, next, vehicle);
+    setSaving(true);
+    const result = await change(selected.id, next, vehicle || suggestedVehicle, next === "Assigned" ? routeId || undefined : undefined);
+    setSaving(false);
     if (!result.ok) { setError(result.message); return; }
     setError(""); setConfirmation(undefined); notify(result.message);
   }
@@ -55,7 +67,7 @@ export function Orders() {
           <td><button className="record-link mono" type="button" onClick={() => focus.open(order.id)}>{order.id}</button></td>
           <td><strong>{context.camp?.name}</strong><small>{context.incident?.name}</small></td><td>{context.supplier?.name}</td><td className="mono">{context.vehicle?.id ?? "—"}</td>
           <td><Badge>{order.priority}</Badge></td><td><Badge dot>{order.status}</Badge></td><td>{order.etaMinutes} min</td>
-          <td>{journey[order.status] === undefined ? "—" : <div className="table-progress"><Progress label={`${order.id} lifecycle progress`} value={journey[order.status] ?? 0} /><span>{journey[order.status]}%</span></div>}</td>
+          <td>{order.status === "Cancelled" ? "—" : <div className="table-progress"><Progress label={`${order.id} lifecycle progress`} value={lifecycleProgress(order.status)} /><span>{lifecycleProgress(order.status)}%</span></div>}</td>
         </tr>; })}
       </DataTable>
     </Panel>
@@ -64,16 +76,25 @@ export function Orders() {
         <div className="inline-actions"><Badge>{selected.priority}</Badge><Badge dot>{selected.status}</Badge><Badge tone="amber">Demonstration</Badge></div>
         <Details><Detail label="Incident">{detail.incident?.name}</Detail><Detail label="Relief destination">{detail.camp?.name}</Detail>
           <Detail label="Supplier">{detail.supplier?.name}</Detail><Detail label="Assigned vehicle">{detail.vehicle?.id ?? "Unassigned"}</Detail>
-          <Detail label="Estimated delivery time">{selected.etaMinutes} min</Detail><Detail label="Estimated payload">{formatNumber(Math.ceil(orderWeight(selected)))} kg</Detail></Details>
+          <Detail label="Estimated delivery time">{selected.etaMinutes} min</Detail><Detail label="Estimated payload">{formatNumber(Math.ceil(orderWeight(selected)))} kg</Detail>
+          <Detail label="Assigned corridor">{assignedRoute ? <>{assignedRoute.name} <Badge>{assignedRoute.status}</Badge></> : "Route calculated at assignment"}</Detail>
+          <Detail label="Warehouse stock">{selected.stockIssued ? "Issued at dispatch" : ["Approved", "Assigned", "Blocked", "Replanning required"].includes(selected.status) ? "Reserved for order" : "Approval required to reserve"}</Detail>
+        </Details>
         <section><h3>Order resources</h3><ul className="plain-list">{selected.items.map(item => <li key={item.resource}>{getResource(item.resource).name}<small>{formatNumber(item.quantity)} {getResource(item.resource).unit}</small></li>)}</ul></section>
         <section><h3>Operational timeline</h3><Timeline events={selected.history} /></section>
-        {transitions[selected.status].includes("Assigned") && <Field label="Vehicle assignment"><Select value={vehicle} onChange={event => setVehicle(event.target.value)}>
+        {transitions[selected.status].includes("Assigned") && <div className="form-grid"><Field label="Vehicle assignment"><Select value={vehicle || suggestedVehicle || ""} onChange={event => setVehicle(event.target.value)}>
           <option value="">Choose a vehicle with sufficient capacity</option>{availableVehicles.map(entry => <option key={entry.id} value={entry.id}>{entry.id} · {entry.type} · {entry.capacity} kg</option>)}
-        </Select></Field>}
+        </Select></Field><Field label="Simulated corridor"><Select value={routeId} onChange={event => setRoute(event.target.value)}>
+          <option value="">Choose a feasible route automatically</option>{candidateRoutes.map(route => <option value={route.id} key={route.id}>{route.name} · {route.minutes} min</option>)}
+        </Select></Field></div>}
         {error && <p className="form-error" role="alert">{error}</p>}
         {confirmation && <p className="notice">{confirmation === "Dispatched" ? "Confirm simulated dispatch for this approved and assigned order." : "Confirm cancellation. Remaining stock reservations will be released."}</p>}
-        <div className="dialog-actions">{transitions[selected.status].map(next => <Button key={next} variant={next === "Cancelled" ? "danger" : "primary"} onClick={() => advance(next)} disabled={next === "Assigned" && !vehicle}>
-          {next === "Delivered" && <PackageCheck size={15} />}{confirmation === next ? next === "Cancelled" ? "Confirm cancellation" : "Confirm dispatch" : transitionLabels[next]}
+        <div className="dialog-actions">
+          {selected.status === "Draft" && <Button onClick={() => { const id = selected.id; close(); edit({ kind: "order", id }); }}>Edit draft</Button>}
+          {["Blocked", "Replanning required"].includes(selected.status) && <Button onClick={() => { close(); useInterface.getState().showSimulation(true); }}>Review diversion</Button>}
+          {transitions[selected.status].filter(next => !selected.stockIssued || next !== "Cancelled").map(next => <Button key={next} variant={next === "Cancelled" ? "danger" : "primary"} onClick={() => void advance(next)} disabled={saving || (next === "Assigned" && !vehicle && !suggestedVehicle)}>
+          {next === "Delivered" && <PackageCheck size={15} />}{confirmation === next ? next === "Cancelled" ? selected.status === "Pending approval" ? "Confirm rejection" : "Confirm cancellation" : "Confirm dispatch"
+            : next === "Cancelled" && selected.status === "Pending approval" ? "Reject proposal" : transitionLabels[next]}
         </Button>)}</div>
       </div>}
     </Modal>

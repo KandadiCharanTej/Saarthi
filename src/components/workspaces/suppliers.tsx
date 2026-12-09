@@ -46,7 +46,7 @@ export function Suppliers() {
       </DataTable> : <DataTable headers={["Resource", "Supplier", "Total", "Reserved", "Available", "Unit", "Stock level", ""]} empty={!stockRows.length}>
         {stockRows.map(row => <tr key={`${row.supplier.id}-${row.id}`}><td><strong>{row.name}</strong></td><td><button className="record-link" type="button" onClick={() => focus.open(row.supplier.id)}>{row.supplier.name}</button></td>
           <td>{formatNumber(row.total)}</td><td>{formatNumber(row.reserved)}</td><td>{formatNumber(row.available)}</td><td>{row.unit}</td><td><Badge tone={row.unreserved < 50 ? "amber" : "teal"}>{row.unreserved < 50 ? "Low stock" : "In stock"}</Badge></td>
-          <td><Button onClick={() => edit({ kind: "inventory", id: row.supplier.id })}>Adjust stock</Button></td></tr>)}
+          <td><Button onClick={() => edit({ kind: "inventory", id: row.supplier.id, resource: row.id })}>Adjust stock</Button></td></tr>)}
       </DataTable>}
     </Panel>
     <Modal open={!!selected} onClose={focus.close} title={selected?.name ?? "Supplier details"} description={selected?.id} drawer>

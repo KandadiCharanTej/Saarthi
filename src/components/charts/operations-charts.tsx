@@ -8,7 +8,7 @@ import { orderStatuses, priorities } from "@/types/operations";
 
 const axis = { fill: "#91a4ba", fontSize: 11 };
 const tooltip = { background: "#111b29", border: "1px solid #2b3c50", borderRadius: 8, color: "#f1f5f9" };
-const orderColors = ["#64748b", "#f59e0b", "#a78bfa", "#60a5fa", "#38bdf8", "#0ea5e9", "#2dd4bf", "#f87171"];
+const orderColors = ["#64748b", "#f59e0b", "#a78bfa", "#60a5fa", "#38bdf8", "#0ea5e9", "#2dd4bf", "#f87171", "#fbbf24", "#fb923c", "#ef4444"];
 
 export function DemandSupplyChart() {
   const scenario = useOperations(state => state.scenario);

@@ -51,7 +51,7 @@ function GlobalSearch({ open, close }: { open: boolean; close: () => void }) {
   ];
   const results = entries.filter(entry => `${entry.name} ${entry.id} ${entry.type}`.toLowerCase().includes(query.trim().toLowerCase())).slice(0, query ? 12 : 5);
   const dismiss = () => { close(); setQuery(""); };
-  return <Modal open={open} onClose={dismiss} title="Search operations" description="Find a workspace, incident, location, or logistics record.">
+  return <Modal open={open} onClose={dismiss} title="Search operations" description="Find a workspace, incident, location, or logistics record." focusInput>
     <div className="dialog-body">
       <SearchBox value={query} onChange={setQuery} placeholder="Search incidents, vehicles, orders…" label="Global search" />
       <div className="search-results">{results.map(entry => <button key={`${entry.path}-${entry.id}`} type="button" onClick={() => {
@@ -74,6 +74,8 @@ export function Shell({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState(false);
   const scenario = useOperations(state => state.scenario);
   const preferences = useOperations(state => state.preferences);
+  const hydrated = useOperations(state => state.hydrated);
+  const connectionError = useOperations(state => state.connectionError);
   const toast = useOperations(state => state.toast);
   const notify = useOperations(state => state.notify);
   const runSwarm = useOperations(state => state.runSwarm);
@@ -86,12 +88,22 @@ export function Shell({ children }: { children: ReactNode }) {
   const operation = scenario.incidents.find(incident => incident.id === preferences.operationId);
   const active = workspaceLinks.find(entry => entry.path === path);
 
-  useEffect(() => { void useOperations.persist.rehydrate(); }, []);
   useEffect(() => {
-    if (scenario.swarmStatus !== "Running") return;
-    const timer = window.setInterval(() => useOperations.getState().tickSwarm(), 650);
-    return () => window.clearInterval(timer);
-  }, [scenario.swarmStatus]);
+    const sync = () => { if (!document.hidden) void useOperations.getState().sync(); };
+    void useOperations.getState().sync();
+    let last = 0;
+    const timer = window.setInterval(() => {
+      const active = useOperations.getState().scenario.workflows?.some(entry => entry.stages && ["Queued", "Running", "Analysing", "Coordinating", "Validating", "Replanning"].includes(entry.status));
+      if (active || Date.now() - last >= 2200) { last = Date.now(); sync(); }
+    }, 575);
+    window.addEventListener("focus", sync);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, []);
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => notify(""), 3700);
@@ -132,10 +144,10 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
     </aside>
     <div className="main-shell">
-      <header className="topbar">
+      <header className="topbar" inert={!hydrated}>
         <IconButton className="mobile-menu" label="Open navigation" onClick={() => setMobile(true)}><Menu size={21} /></IconButton>
         <div className="top-operation"><span className="top-operation-icon"><OperationIcon size={17} /></span><span>{operation?.id === "INC-2401" ? operationName : operation?.name ?? operationName}</span></div>
-        <span className="top-operational"><i /> System operational</span>
+        <span className="top-operational"><i /> {connectionError ? "Reconnecting" : hydrated ? "Database connected" : "Connecting"}</span>
         <div className="top-spacer" />
         <Badge tone="amber"><FlaskConical size={12} /> Demo Mode</Badge>
         <button className="global-search" type="button" aria-label="Open global search" onClick={() => setSearch(true)}><Search size={16} /><span>Search operations</span><kbd>Ctrl K</kbd></button>
@@ -148,11 +160,12 @@ export function Shell({ children }: { children: ReactNode }) {
           <button type="button" className="profile-button" aria-label="User profile" aria-expanded={profile} onClick={() => setProfile(!profile)}><span>OP</span><ChevronDown size={12} /></button>
           {profile && <div className="profile-menu"><strong>Demo Operator</strong><small>Relief coordination</small><Link href="/settings" onClick={() => setProfile(false)}><Settings2 size={15} /> Settings</Link></div>}
         </div>
-        <Button className="top-run" variant="primary" onClick={() => { runSwarm(); clearFocus(); router.push("/swarm"); }}><Zap size={15} /><span>Run AI Swarm</span></Button>
+        <Button className="top-run" aria-label="Run AI Swarm" variant="primary" onClick={() => { void runSwarm(); clearFocus(); router.push("/swarm"); }}><Zap size={15} /><span>Run AI Swarm</span></Button>
       </header>
-      <main className="workspace" id="main-content">
+      <main className="workspace" id="main-content" aria-busy={!hydrated}>
         <nav className="breadcrumbs" aria-label="Breadcrumb"><Link href="/">Operations</Link><ChevronRight size={13} /><span aria-current="page">{active?.label ?? "Workspace"}</span></nav>
-        {children}
+        {connectionError && <p className="notice workspace-panel" role="status">{connectionError}{hydrated && " Displaying the last confirmed snapshot."}</p>}
+        {hydrated ? children : <div className="workspace-loading" role="status">Loading shared SafeReach data…</div>}
       </main>
     </div>
     <GlobalSearch open={search} close={() => setSearch(false)} />
