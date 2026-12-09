@@ -21,7 +21,7 @@ Inside Saarthi:
 - In our simulated Hyderabad flood exercise (**Operation SafeReach**), blocking an active delivery road automatically freezes simulated GPS, triggers targeted AI replanning, and presents a side-by-side route comparison for operator approval.
 - Live Open-Meteo weather forecasts and OSRM road geometry integrate alongside simulated emergency overlays and SQLite persistence, packaged for Google Cloud Run.
 
-GitHub: https://github.com/KandadiCharanTej/ReliefSwarm-AI.git
+GitHub: https://github.com/KandadiCharanTej/Saarthi.git
 
 #Saarthi #PromptWars #NIATAurora #Gemini #MultiAgentAI #EmergencyLogistics #SupplyChain #CloudRun
 
