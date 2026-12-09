@@ -8,6 +8,9 @@ export class RequestError extends Error {
 }
 
 export const MAX_JSON_BYTES = 48_000;
+export const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
+export const jsonResponse = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE_HEADERS });
+export const apiError = (status: number, message: string, issues?: unknown) => jsonResponse({ error: { message, issues } }, status);
 export const validEntityId = (id: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(id);
 export const publicDemo = () => process.env.PUBLIC_DEMO === "1" || Boolean(process.env.K_SERVICE);
 

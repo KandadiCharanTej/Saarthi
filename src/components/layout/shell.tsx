@@ -223,8 +223,8 @@ export function Shell({ children }: { children: ReactNode }) {
         </>}
         <Clock />
         <div className="profile-wrap">
-          <button type="button" className="profile-button" aria-label="Operator profile menu" aria-expanded={profile} onClick={() => setProfile(!profile)}>
-            <span>OP</span><ChevronDown size={12} />
+          <button type="button" className="profile-button" aria-label="OP — Operator profile menu" aria-expanded={profile} onClick={() => setProfile(!profile)}>
+            <span aria-hidden="true">OP</span><ChevronDown size={12} aria-hidden />
           </button>
           {profile && <div className="profile-menu">
             <strong>Demo Operator</strong>
@@ -233,7 +233,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <Link href="/settings" onClick={() => setProfile(false)}><Settings2 size={14} /> Settings</Link>
           </div>}
         </div>
-        <Button className="top-run" aria-label="Generate AI Response Plan" title="Analyse the current emergency and generate a coordinated relief plan" variant="primary"
+        <Button className="top-run" title="Analyse the current emergency and generate a coordinated relief plan" variant="primary"
           onClick={() => { void runSwarm(); clearFocus(); router.push("/ai"); }}>
           <Zap size={15} aria-hidden /><span>Generate Plan</span>
         </Button>

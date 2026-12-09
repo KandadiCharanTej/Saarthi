@@ -111,3 +111,31 @@ test("transient 503 on Gemini retries and recovers within executeSwarm", async (
     assert.equal(execs.find(entry => entry.agentId === "assessment")?.source, "provider");
   } finally { repository.close(); }
 });
+
+test("single-stage Gemini timeout falls back for that stage without disabling subsequent stages", async () => {
+  const repository = new ScenarioRepository(":memory:");
+  try {
+    const previousTimeout = process.env.GEMINI_TIMEOUT_MS;
+    process.env.GEMINI_TIMEOUT_MS = "100";
+    try {
+      const queued = repository.mutate({ id: randomUUID(), signature: "timeout-recovery" }, scenario => queueSwarm(scenario, manualTrigger()));
+      assert.ok(queued.result.ok && queued.result.id);
+      const id = queued.result.id;
+      let calls = 0;
+      await executeSwarm(repository, id, async () => {
+        calls++;
+        if (calls === 1) await new Promise(resolve => setTimeout(resolve, 250));
+        return JSON.stringify({ summary: "Subsequent Gemini recovery", evidenceIds: [operationId], uncertainty: "Scenario data", holdProposals: [] });
+      });
+      const final = repository.snapshot()!.scenario;
+      const workflow = final.workflows?.find(entry => entry.id === id);
+      assert.equal(workflow?.source, "mixed");
+      const execs = final.executions.filter(entry => entry.workflowId === id);
+      assert.equal(execs.find(entry => entry.agentId === "weather")?.source, "demonstration");
+      assert.equal(execs.find(entry => entry.agentId === "assessment")?.source, "provider");
+    } finally {
+      if (previousTimeout === undefined) delete process.env.GEMINI_TIMEOUT_MS;
+      else process.env.GEMINI_TIMEOUT_MS = previousTimeout;
+    }
+  } finally { repository.close(); }
+});

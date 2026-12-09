@@ -137,8 +137,9 @@ export function Empty({ title = "No matching records", detail = "Try another sea
 
 export function DataTable({ headers, children, empty = false, caption }: { headers: string[]; children: ReactNode; empty?: boolean; caption?: string }) {
   if (empty) return <Empty />;
-  return <div className="table-scroll"><table>
-    <caption className="sr-only">{caption ?? `Operational table: ${headers.filter(Boolean).join(", ")}`}</caption>
+  const label = caption ?? `Operational table: ${headers.filter(Boolean).join(", ")}`;
+  return <div className="table-scroll" tabIndex={0} role="region" aria-label={label}><table>
+    <caption className="sr-only">{label}</caption>
     <thead><tr>{headers.map(header => <th key={header} scope="col">{header || <span className="sr-only">Actions</span>}</th>)}</tr></thead>
     <tbody>{children}</tbody>
   </table></div>;

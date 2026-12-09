@@ -6,7 +6,7 @@ import { simulationSchema } from "@/lib/api-contract";
 import { resourceTotals } from "@/lib/operations";
 import { optimise } from "@/lib/planning";
 import { addAlert, newAlert, simulate } from "@/lib/simulation";
-import { limitAnalysis, limitMutation, readJson, RequestError, requestSession, requireSameOrigin, takeAiBudget, validEntityId } from "@/server/http";
+import { jsonResponse, limitAnalysis, limitMutation, readJson, RequestError, requestSession, requireSameOrigin, takeAiBudget, validEntityId } from "@/server/http";
 import { externalRouting } from "@/server/services/external-routing";
 import { executeSwarm, queueSwarm } from "@/server/services/swarm";
 import { getWeather, recordWeatherRisk, weatherRisk } from "@/server/services/weather";
@@ -15,7 +15,7 @@ import type { Scenario } from "@/types/operations";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+const json = jsonResponse;
 const input = z.discriminatedUnion("action", [
   z.object({ action: z.literal("weather"), incidentId: z.string().max(100).default(operationId), refresh: z.boolean().optional() }),
   z.object({ action: z.literal("preview"), incidentId: z.string().max(100).default(operationId), events: z.array(simulationSchema).min(1).max(5), demandIncrease: z.number().int().min(1).max(200).optional() }),
@@ -104,7 +104,7 @@ function guard(handler: (request: Request) => Promise<Response>) {
     try { return await handler(request); }
     catch (issue) {
       if (issue instanceof RequestError) return json({ error: issue.message }, issue.status);
-      console.error("ReliefSwarm intelligence request failed.");
+      console.error("Saarthi intelligence request failed.");
       return json({ error: "The intelligence service is temporarily unavailable." }, 500);
     }
   };

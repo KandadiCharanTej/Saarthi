@@ -6,7 +6,7 @@ import { commandSchema, mutationResponse, receiptSchema, snapshotSchema } from "
 import { metrics, orderContext, resourceTotals, stockLevels } from "@/lib/operations";
 import { assessDemand, optimise, planningAssumptions, priorityWeights, rankSuppliers, rankVehicles } from "@/lib/planning";
 import { bestRoute } from "@/lib/routing";
-import { limitAnalysis, limitMutation, publicDemo, readJson, RequestError, requestSession, requireSameOrigin, takeAiBudget, validEntityId } from "@/server/http";
+import { apiError, jsonResponse, limitAnalysis, limitMutation, NO_STORE_HEADERS, publicDemo, readJson, RequestError, requestSession, requireSameOrigin, takeAiBudget, validEntityId } from "@/server/http";
 import { execute } from "@/server/services/execute";
 import { assignedWeight } from "@/server/services/orders";
 import { cancelSwarm, executeSwarm, manualTrigger, queueSwarm, triggerFor } from "@/server/services/swarm";
@@ -16,18 +16,20 @@ import { resourceIds, type Scenario } from "@/types/operations";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ resource?: string[] }> };
-const headers = { "Cache-Control": "no-store" };
-const json = (body: unknown, status = 200) => Response.json(body, { status, headers });
-const error = (status: number, message: string, issues?: unknown) => json({ error: { message, issues } }, status);
+const json = jsonResponse;
+const error = apiError;
 const failure = () => error(500, "The operational database could not complete the request.");
 const named = {
   incidents: "incidents", regions: "regions", camps: "camps", requests: "requests", suppliers: "suppliers",
   vehicles: "vehicles", routes: "routes", restrictions: "restrictions", orders: "orders",
   events: "events", alerts: "alerts", executions: "executions", workflows: "workflows",
 } as const;
+type CollectionName = keyof typeof named;
+const ANALYSIS_ENTITIES = new Set(["allocation", "demand-assessment", "recommendations", "fleet-recommendations"]);
+const DEMO_LOCKED_ACTIONS = new Set(["savePlanning", "pauseSwarm", "tickSwarm", "resetSwarm"]);
 const find = <T extends { id: string }>(array: T[], id?: string) => array.find(row => row.id === id);
 
-function collection(scenario: Scenario, name: keyof typeof named) {
+function collection(scenario: Scenario, name: CollectionName) {
   if (name === "vehicles") return scenario.vehicles.map(vehicle => ({
     ...vehicle, assignedLoadKg: assignedWeight(scenario, vehicle.id),
     assignedOrder: scenario.orders.find(order => order.vehicleId === vehicle.id && !["Delivered", "Cancelled"].includes(order.status))?.id,
@@ -42,6 +44,56 @@ function collection(scenario: Scenario, name: keyof typeof named) {
   return scenario[named[name]] ?? [];
 }
 
+function resolveGetEntity(scenario: Scenario, revision: number, entity: string, id: string | undefined, search: URLSearchParams, incidentId: string) {
+  if (entity === "dashboard") return json({ data: { ...metrics(scenario, incidentId), resources: resourceTotals(scenario),
+    criticalAlerts: scenario.alerts.filter(alert => alert.severity === "Critical" && !alert.read).length }, revision });
+  if (entity === "planning-config") return json({ data: scenario.planning ?? { rates: planningAssumptions, weights: priorityWeights }, revision });
+  if (entity === "inventory") {
+    if (id && !find(scenario.suppliers, id)) return error(404, "Supplier does not exist.");
+    const data = scenario.suppliers.filter(supplier => !id || id === supplier.id).flatMap(supplier => supplier.inventory.map(item => ({
+      ...item, supplierId: supplier.id, ...stockLevels(scenario, supplier.id, item.resource),
+    })));
+    return json({ data, revision });
+  }
+  if (entity === "demand-assessment") {
+    const record = find(scenario.requests, id);
+    if (id && !record) return error(404, "Relief request does not exist.");
+    return json({ data: record ? assessDemand(scenario, record) : scenario.requests.map(row => assessDemand(scenario, row)), revision });
+  }
+  if (entity === "recommendations") {
+    const record = find(scenario.requests, id);
+    const resource = z.enum(resourceIds).safeParse(search.get("resource"));
+    if (!record) return error(404, "Relief request does not exist.");
+    if (!resource.success) return error(400, "Provide a valid resource category.");
+    const levels = assessDemand(scenario, record).rows.find(row => row.resource === resource.data);
+    if (!levels) return error(400, "This resource is absent from the request.");
+    let shortage = Math.max(0, levels.remaining - levels.reserved);
+    const ranked = rankSuppliers(scenario, record, resource.data, shortage).map(row => {
+      const quantity = Math.min(row.available, shortage);
+      shortage -= quantity;
+      return { ...row, quantity };
+    });
+    return json({ data: { ranked, shortage }, revision });
+  }
+  if (entity === "fleet-recommendations") {
+    const order = find(scenario.orders, id);
+    if (!order) return error(404, "Relief order does not exist.");
+    const camp = orderContext(scenario, order).camp;
+    const route = camp ? bestRoute(scenario, order.supplierId, camp.id) : undefined;
+    return json({ data: { route, ranked: route ? rankVehicles(scenario, order.supplierId, order.items, route) : [] }, revision });
+  }
+  if (entity === "allocation") {
+    if (!find(scenario.incidents, incidentId)) return error(404, "Incident does not exist.");
+    const requestId = search.get("requestId");
+    if (requestId && !scenario.requests.some(row => row.id === requestId && row.incidentId === incidentId)) return error(404, "Relief request does not exist for this incident.");
+    return json({ data: optimise(scenario, incidentId, requestId ?? undefined), revision });
+  }
+  if (!Object.hasOwn(named, entity)) return error(404, "Collection does not exist.");
+  const records = collection(scenario, entity as CollectionName);
+  const data = id ? records.find(record => record.id === id) : records;
+  return data ? json({ data, revision }) : error(404, "Record does not exist.");
+}
+
 export async function GET(request: Request, context: Context) {
   try {
     const [entity, id, third] = (await context.params).resource ?? [];
@@ -50,72 +102,48 @@ export async function GET(request: Request, context: Context) {
     const { repository, id: sessionId, scope } = await requestSession();
     const tag = request.headers.get("If-None-Match")?.match(/^"scenario-(\d+)(?:-([a-f0-9]{16}))?"$/);
     const snapshot = repository.snapshot(!entity && tag && tag[2] === scope ? Number(tag[1]) : undefined);
-    if (!snapshot) return new Response(null, { status: 304, headers });
+    if (!snapshot) return new Response(null, { status: 304, headers: NO_STORE_HEADERS });
     const { scenario, revision } = snapshot;
-    if (!entity) return Response.json(snapshotSchema.parse({ ...snapshot, scope }), { headers: { ...headers, ETag: `"scenario-${revision}${scope ? `-${scope}` : ""}"` } });
+    if (!entity) return Response.json(snapshotSchema.parse({ ...snapshot, scope }), { headers: { ...NO_STORE_HEADERS, ETag: `"scenario-${revision}${scope ? `-${scope}` : ""}"` } });
     const search = new URL(request.url).searchParams;
     const incidentId = search.get("incidentId") ?? operationId;
     if (!validEntityId(incidentId)) return error(400, "Invalid emergency identifier.");
-    if (["allocation", "demand-assessment", "recommendations", "fleet-recommendations"].includes(entity)) limitAnalysis(sessionId);
-    if (entity === "dashboard") return json({ data: { ...metrics(scenario, incidentId), resources: resourceTotals(scenario),
-      criticalAlerts: scenario.alerts.filter(alert => alert.severity === "Critical" && !alert.read).length }, revision });
-    if (entity === "planning-config") return json({ data: scenario.planning ?? { rates: planningAssumptions, weights: priorityWeights }, revision });
-    if (entity === "inventory") {
-      if (id && !find(scenario.suppliers, id)) return error(404, "Supplier does not exist.");
-      const data = scenario.suppliers.filter(supplier => !id || id === supplier.id).flatMap(supplier => supplier.inventory.map(item => ({
-        ...item, supplierId: supplier.id, ...stockLevels(scenario, supplier.id, item.resource),
-      })));
-      return json({ data, revision });
-    }
-    if (entity === "demand-assessment") {
-      const record = find(scenario.requests, id);
-      if (id && !record) return error(404, "Relief request does not exist.");
-      return json({ data: record ? assessDemand(scenario, record) : scenario.requests.map(row => assessDemand(scenario, row)), revision });
-    }
-    if (entity === "recommendations") {
-      const record = find(scenario.requests, id);
-      const resource = z.enum(resourceIds).safeParse(search.get("resource"));
-      if (!record) return error(404, "Relief request does not exist.");
-      if (!resource.success) return error(400, "Provide a valid resource category.");
-      const levels = assessDemand(scenario, record).rows.find(row => row.resource === resource.data);
-      if (!levels) return error(400, "This resource is absent from the request.");
-      let shortage = Math.max(0, levels.remaining - levels.reserved);
-      const ranked = rankSuppliers(scenario, record, resource.data, shortage).map(row => {
-        const quantity = Math.min(row.available, shortage);
-        shortage -= quantity;
-        return { ...row, quantity };
-      });
-      return json({ data: { ranked, shortage }, revision });
-    }
-    if (entity === "fleet-recommendations") {
-      const order = find(scenario.orders, id);
-      if (!order) return error(404, "Relief order does not exist.");
-      const camp = orderContext(scenario, order).camp;
-      const route = camp ? bestRoute(scenario, order.supplierId, camp.id) : undefined;
-      return json({ data: { route, ranked: route ? rankVehicles(scenario, order.supplierId, order.items, route) : [] }, revision });
-    }
-    if (entity === "allocation") {
-      if (!find(scenario.incidents, incidentId)) return error(404, "Incident does not exist.");
-      const requestId = search.get("requestId");
-      if (requestId && !scenario.requests.some(row => row.id === requestId && row.incidentId === incidentId)) return error(404, "Relief request does not exist for this incident.");
-      return json({ data: optimise(scenario, incidentId, requestId ?? undefined), revision });
-    }
-    if (!Object.hasOwn(named, entity)) return error(404, "Collection does not exist.");
-    const records = collection(scenario, entity as keyof typeof named);
-    const data = id ? records.find(record => record.id === id) : records;
-    return data ? json({ data, revision }) : error(404, "Record does not exist.");
+    if (ANALYSIS_ENTITIES.has(entity)) limitAnalysis(sessionId);
+    return resolveGetEntity(scenario, revision, entity, id, search, incidentId);
   } catch (issue) {
     if (issue instanceof RequestError) return error(issue.status, issue.message);
-    console.error("ReliefSwarm operational read failed.");
+    console.error("Saarthi operational read failed.");
     return failure();
   }
 }
 
-const recordActions = {
-  incidents: "saveIncident", regions: "saveRegion", camps: "saveCamp", requests: "saveRequest", suppliers: "saveSupplier",
-  inventory: "saveInventory", vehicles: "saveVehicle", orders: "createOrder", restrictions: "saveRestriction",
-} as const;
-const deletable = { regions: "region", camps: "camp", requests: "request", suppliers: "supplier", vehicles: "vehicle" } as const;
+const recordActions = new Map<string, string>([
+  ["incidents", "saveIncident"], ["regions", "saveRegion"], ["camps", "saveCamp"], ["requests", "saveRequest"],
+  ["suppliers", "saveSupplier"], ["inventory", "saveInventory"], ["vehicles", "saveVehicle"],
+  ["orders", "createOrder"], ["restrictions", "saveRestriction"],
+]);
+const deletable = new Map<string, string>([
+  ["regions", "region"], ["camps", "camp"], ["requests", "request"], ["suppliers", "supplier"], ["vehicles", "vehicle"],
+]);
+const postActions = new Map<string, string>([
+  ["routes", "planRoutes"], ["workflows", "runCoordination"], ["simulation", "runSimulation"], ["telemetry", "reportTelemetry"],
+]);
+
+function resolveRouteCommand(method: string, body: Record<string, unknown>, entity?: string, id?: string, action?: string): unknown {
+  if (!entity) return body;
+  if (method === "DELETE" && id && deletable.has(entity)) return { action: "remove", id, entity: deletable.get(entity) };
+  if (method === "DELETE" && entity === "orders" && id) return { action: "changeOrder", id, status: "Cancelled" };
+  if (entity === "orders" && id && action === "transition") return { ...body, action: "changeOrder", id };
+  if (entity === "inventory" && id && action === "adjust" && method === "POST") return { ...body, action: "adjustInventory", id };
+  if (entity === "planning-config" && method === "PATCH") return { action: "savePlanning", value: body };
+  if (entity === "alerts") return { action: "markRead", id };
+  if (method === "POST" && postActions.has(entity)) return { ...body, action: postActions.get(entity) };
+  const recordAction = recordActions.get(entity);
+  if (recordAction && !action && (method === "POST" || (method === "PATCH" && id))) {
+    return { action: recordAction, id, value: body };
+  }
+  return undefined;
+}
 
 async function mutate(request: Request, context: Context) {
   try {
@@ -126,29 +154,15 @@ async function mutate(request: Request, context: Context) {
     const method = request.method;
     const body = method === "DELETE" ? {} : await readJson(request);
     if (body === undefined || !body || typeof body !== "object" || Array.isArray(body)) return error(400, "Supply a JSON object.");
-    let input: unknown = body;
-    if (entity) {
-      if (method === "DELETE" && id && Object.hasOwn(deletable, entity)) input = { action: "remove", id, entity: deletable[entity as keyof typeof deletable] };
-      else if (method === "DELETE" && entity === "orders" && id) input = { action: "changeOrder", id, status: "Cancelled" };
-      else if (entity === "orders" && id && action === "transition") input = { ...body, action: "changeOrder", id };
-      else if (entity === "inventory" && id && action === "adjust" && method === "POST") input = { ...body, action: "adjustInventory", id };
-      else if (entity === "planning-config" && method === "PATCH") input = { action: "savePlanning", value: body };
-      else if (entity === "alerts") input = { action: "markRead", id };
-      else if (entity === "routes" && method === "POST") input = { ...body, action: "planRoutes" };
-      else if (entity === "workflows" && method === "POST") input = { ...body, action: "runCoordination" };
-      else if (entity === "simulation" && method === "POST") input = { ...body, action: "runSimulation" };
-      else if (entity === "telemetry" && method === "POST") input = { ...body, action: "reportTelemetry" };
-      else if (Object.hasOwn(recordActions, entity) && !action && (method === "POST" || (method === "PATCH" && id))) {
-        input = { action: recordActions[entity as keyof typeof recordActions], id, value: body };
-      } else return error(405, "This method is unavailable for the selected operation.");
-    }
+    const input = resolveRouteCommand(method, body as Record<string, unknown>, entity, id, action);
+    if (input === undefined) return error(405, "This method is unavailable for the selected operation.");
     const command = commandSchema.safeParse(input);
     if (!command.success) return error(400, "Invalid operational command.", command.error.issues.map(issue => ({ path: issue.path, message: issue.message })));
     const ifMatch = request.headers.get("If-Match");
     const receipt = receiptSchema.safeParse({ id: request.headers.get("Idempotency-Key") ?? randomUUID(),
       revision: ifMatch === null ? undefined : Number(ifMatch.match(/^"scenario-(\d+)"$/)?.[1]) });
     if (!receipt.success) return error(400, "Invalid mutation key or scenario revision.");
-    if (publicDemo() && ["savePlanning", "pauseSwarm", "tickSwarm", "resetSwarm"].includes(command.data.action))
+    if (publicDemo() && DEMO_LOCKED_ACTIONS.has(command.data.action))
       return error(403, "This operation is unavailable in the public exercise.");
     const { repository, id: sessionId, scope } = await requestSession({ create: false });
     limitMutation(sessionId);
@@ -178,7 +192,7 @@ async function mutate(request: Request, context: Context) {
     return json(mutationResponse.parse({ ...result, scope }), code);
   } catch (issue) {
     if (issue instanceof RequestError) return error(issue.status, issue.message);
-    console.error("ReliefSwarm operational mutation failed.");
+    console.error("Saarthi operational mutation failed.");
     return failure();
   }
 }
