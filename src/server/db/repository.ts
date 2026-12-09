@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { resources } from "@/data/scenario";
 import { requestLevels, reserveStatuses, stockLevels } from "@/lib/operations";
@@ -167,6 +168,7 @@ export class ScenarioRepository {
 
 let repository: ScenarioRepository | undefined;
 export function getRepository() {
-  const file = resolve(/* turbopackIgnore: true */ process.env.RELIEFSWARM_DB_PATH || ".reliefswarm/safereach.sqlite");
+  const defaultPath = process.env.VERCEL ? join(tmpdir(), "saarthi-safereach.sqlite") : ".reliefswarm/safereach.sqlite";
+  const file = resolve(/* turbopackIgnore: true */ process.env.RELIEFSWARM_DB_PATH || defaultPath);
   return repository ??= new ScenarioRepository(file);
 }

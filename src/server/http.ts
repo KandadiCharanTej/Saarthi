@@ -97,7 +97,7 @@ export async function requestSession({ create = true }: { create?: boolean } = {
   const id = randomBytes(24).toString("base64url");
   const repository = new ScenarioRepository(":memory:");
   sessions.set(id, { repository, touched: time });
-  jar.set(cookieName, id, { httpOnly: true, secure: Boolean(process.env.K_SERVICE), sameSite: "lax", path: "/" });
+  jar.set(cookieName, id, { httpOnly: true, secure: Boolean(process.env.K_SERVICE || process.env.VERCEL), sameSite: "lax", path: "/" });
   return { repository, id, scope: createHash("sha256").update(id).digest("hex").slice(0, 16) };
 }
 

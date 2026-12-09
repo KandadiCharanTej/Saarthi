@@ -46,7 +46,7 @@ async function postIntelligence(request: Request) {
   if (!parsed.success) return json({ error: "Invalid intelligence request." }, 400);
   const command = parsed.data;
   if (!validEntityId(command.incidentId)) return json({ error: "Invalid emergency identifier." }, 400);
-  const { repository, id: sessionId } = await requestSession({ create: false });
+  const { repository, id: sessionId } = await requestSession();
   limitMutation(sessionId);
   const snapshot = repository.snapshot()!;
   const incident = snapshot.scenario.incidents.find(row => row.id === command.incidentId);
