@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { commandSchema } from "@/lib/api-contract";
 import { createRateLimit, publicDemo, readJson, RequestError, requireSameOrigin, validEntityId } from "@/server/http";
+import { remoteStoreConfig, RemoteSessionStore } from "@/server/db/remote-store";
 import { ScenarioRepository } from "@/server/db/repository";
 import { execute } from "@/server/services/execute";
+import { executeSwarm, manualTrigger, queueSwarm } from "@/server/services/swarm";
 
 const request = (body: string, type = "application/json") => new Request("http://127.0.0.1:8080/api/operations", {
   method: "POST", headers: { "Content-Type": type }, body,
@@ -90,4 +92,79 @@ test("publicDemo flag detects demo and Cloud Run environments and isolated repos
     sessionA.close();
     sessionB.close();
   }
+});
+
+test("RemoteSessionStore persists across serverless instances, handles CAS contention, and supports 7-stage swarm", async () => {
+  assert.equal(remoteStoreConfig({}), undefined);
+  assert.deepEqual(remoteStoreConfig({ SUPABASE_URL: "https://db.example.supabase.co/", SUPABASE_SERVICE_ROLE_KEY: "srv" }), {
+    kind: "supabase", url: "https://db.example.supabase.co", key: "srv",
+  });
+  assert.deepEqual(remoteStoreConfig({ KV_REST_API_URL: "https://kv.example.upstash.io", KV_REST_API_TOKEN: "tok" }), {
+    kind: "redis", url: "https://kv.example.upstash.io", token: "tok",
+  });
+
+  // In-memory mock PostgREST table simulating shared Supabase database across separate Vercel microVMs
+  const table = new Map<string, { revision: number; scenario: unknown; receipts: Record<string, unknown>; updated_at: string }>();
+  let simulatedContention = true;
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    const method = init?.method ?? "GET";
+    const sessionEq = url.searchParams.get("session_id")?.replace(/^eq\./, "");
+    const revisionEq = url.searchParams.get("revision")?.replace(/^eq\./, "");
+    if (method === "GET" && sessionEq) {
+      const row = table.get(sessionEq);
+      if (url.searchParams.get("select") === "session_id") return Response.json(row ? [{ session_id: sessionEq }] : []);
+      return Response.json(row ? [row] : []);
+    }
+    if (method === "POST") {
+      const body = JSON.parse(String(init?.body)) as { session_id: string; revision: number; scenario: unknown; receipts: Record<string, unknown>; updated_at: string };
+      if (!table.has(body.session_id)) table.set(body.session_id, { revision: body.revision, scenario: body.scenario, receipts: body.receipts, updated_at: body.updated_at });
+      return Response.json([table.get(body.session_id)]);
+    }
+    if (method === "PATCH" && sessionEq && revisionEq) {
+      const row = table.get(sessionEq);
+      if (simulatedContention) {
+        // Simulate a concurrent instance bumping revision before this PATCH landed
+        simulatedContention = false;
+        if (row) table.set(sessionEq, { ...row, revision: row.revision + 1 });
+        return Response.json([]);
+      }
+      if (!row || String(row.revision) !== revisionEq) return Response.json([]);
+      const patch = JSON.parse(String(init?.body)) as { revision: number; scenario: unknown; receipts: Record<string, unknown>; updated_at: string };
+      const updated = { revision: patch.revision, scenario: patch.scenario, receipts: patch.receipts, updated_at: patch.updated_at };
+      table.set(sessionEq, updated);
+      return Response.json([updated]);
+    }
+    return new Response("Not found", { status: 404 });
+  };
+
+  const backend = { kind: "supabase" as const, url: "https://db.example.supabase.co", key: "srv" };
+  const instanceA = new RemoteSessionStore(backend, "sess-1", mockFetch);
+  const instanceB = new RemoteSessionStore(backend, "sess-1", mockFetch);
+  const otherSession = new RemoteSessionStore(backend, "sess-2", mockFetch);
+
+  assert.equal(await instanceA.exists(), false);
+  const snapA = await instanceA.snapshot();
+  assert.ok(snapA && snapA.revision === 1);
+  assert.equal(await instanceB.exists(), true);
+  assert.equal(await instanceB.snapshot(1), undefined);
+
+  // Trigger CAS retry once on instanceB and confirm instanceA reads updated workflow state cleanly
+  const queued = await instanceB.mutate({ id: "rec-1", signature: "manual" }, scenario => queueSwarm(scenario, manualTrigger()));
+  assert.ok(queued.result.ok && queued.result.id);
+  const wfId = queued.result.id;
+
+  // Replay exact receipt idempotently
+  const replay = await instanceA.mutate({ id: "rec-1", signature: "manual" }, scenario => queueSwarm(scenario, manualTrigger()));
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.revision, queued.revision);
+
+  // Run complete 7-stage swarm asynchronously on instanceA, then verify instanceB and session isolation
+  await executeSwarm(instanceA, wfId, async () => JSON.stringify({
+    summary: "Shared store stage grounded", evidenceIds: ["INC-2401"], uncertainty: "Scenario data", holdProposals: [],
+  }));
+  const finalB = await instanceB.snapshot();
+  assert.equal(finalB?.scenario.workflows?.find(entry => entry.id === wfId)?.status, "Awaiting approval");
+  assert.equal(finalB?.scenario.workflows?.find(entry => entry.id === wfId)?.source, "gemini");
+  assert.equal((await otherSession.snapshot())?.scenario.workflows?.length ?? 0, 0);
 });

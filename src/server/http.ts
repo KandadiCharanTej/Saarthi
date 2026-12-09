@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { PUBLIC_MAX_SESSIONS, PUBLIC_SESSION_LIFETIME_MS } from "@/lib/config";
+import { remoteStoreConfig, RemoteSessionStore, wrapRepository, type AsyncScenarioStore } from "@/server/db/remote-store";
 import { getRepository, ScenarioRepository } from "@/server/db/repository";
 
 export class RequestError extends Error {
@@ -13,6 +14,14 @@ export const jsonResponse = (body: unknown, status = 200) => Response.json(body,
 export const apiError = (status: number, message: string, issues?: unknown) => jsonResponse({ error: { message, issues } }, status);
 export const validEntityId = (id: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(id);
 export const publicDemo = () => process.env.PUBLIC_DEMO === "1" || Boolean(process.env.K_SERVICE);
+const VALID_SESSION_TOKEN = /^[A-Za-z0-9_-]{24,64}$/;
+const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+
+export function persistenceMode() {
+  const remote = remoteStoreConfig();
+  if (remote) return remote.kind;
+  return publicDemo() ? "memory" : "sqlite";
+}
 
 export function requireSameOrigin(request: Request) {
   const site = request.headers.get("sec-fetch-site");
@@ -75,18 +84,40 @@ interface Session { repository: ScenarioRepository; touched: number }
 const registry = globalThis as typeof globalThis & { safeReachPublicSessions?: Map<string, Session> };
 const sessions = registry.safeReachPublicSessions ??= new Map<string, Session>();
 
-export async function requestSession({ create = true }: { create?: boolean } = {}) {
-  if (!publicDemo()) return { repository: getRepository(), id: "local", scope: undefined };
+export async function requestSession({ create = true }: { create?: boolean } = {}): Promise<{ repository: AsyncScenarioStore; id: string; scope?: string }> {
+  const remote = remoteStoreConfig();
+  if (!publicDemo()) {
+    return remote
+      ? { repository: new RemoteSessionStore(remote, "local-shared"), id: "local", scope: undefined }
+      : { repository: wrapRepository(getRepository()), id: "local", scope: undefined };
+  }
   const jar = await cookies();
   const time = Date.now();
+  const token = jar.get(cookieName)?.value;
+
+  if (remote) {
+    if (token && VALID_SESSION_TOKEN.test(token)) {
+      const store = new RemoteSessionStore(remote, hashToken(token));
+      if (create || await store.exists()) {
+        return { repository: store, id: token, scope: hashToken(token).slice(0, 16) };
+      }
+    }
+    if (!create) throw new RequestError(409, "Load Operations Overview to start a new demo session.");
+    if (!newSessionBudget("all", time)) throw new RequestError(429, "Demo sessions are temporarily busy. Try again shortly.");
+    const freshId = randomBytes(24).toString("base64url");
+    const store = new RemoteSessionStore(remote, hashToken(freshId));
+    await store.snapshot();
+    jar.set(cookieName, freshId, { httpOnly: true, secure: Boolean(process.env.K_SERVICE || process.env.VERCEL), sameSite: "lax", path: "/" });
+    return { repository: store, id: freshId, scope: hashToken(freshId).slice(0, 16) };
+  }
+
   for (const [id, session] of sessions) {
     if (time - session.touched > sessionLifetime) { session.repository.close(); sessions.delete(id); }
   }
-  const token = jar.get(cookieName)?.value;
   const current = token ? sessions.get(token) : undefined;
   if (current && token) {
     current.touched = time;
-    return { repository: current.repository, id: token, scope: createHash("sha256").update(token).digest("hex").slice(0, 16) };
+    return { repository: wrapRepository(current.repository), id: token, scope: hashToken(token).slice(0, 16) };
   }
   if (!create) throw new RequestError(409, "Load Operations Overview to start a new demo session.");
   if (!newSessionBudget("all", time)) throw new RequestError(429, "Demo sessions are temporarily busy. Try again shortly.");
@@ -98,7 +129,7 @@ export async function requestSession({ create = true }: { create?: boolean } = {
   const repository = new ScenarioRepository(":memory:");
   sessions.set(id, { repository, touched: time });
   jar.set(cookieName, id, { httpOnly: true, secure: Boolean(process.env.K_SERVICE || process.env.VERCEL), sameSite: "lax", path: "/" });
-  return { repository, id, scope: createHash("sha256").update(id).digest("hex").slice(0, 16) };
+  return { repository: wrapRepository(repository), id, scope: hashToken(id).slice(0, 16) };
 }
 
 export function limitMutation(id: string) {

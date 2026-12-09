@@ -15,6 +15,7 @@ import type { Scenario } from "@/types/operations";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 const json = jsonResponse;
 const input = z.discriminatedUnion("action", [
   z.object({ action: z.literal("weather"), incidentId: z.string().max(100).default(operationId), refresh: z.boolean().optional() }),
@@ -34,7 +35,7 @@ async function getIntelligence(request: Request) {
   if (!validEntityId(id)) return json({ error: "Invalid emergency identifier." }, 400);
   const { repository, id: sessionId } = await requestSession();
   limitAnalysis(sessionId);
-  const snapshot = repository.snapshot()!;
+  const snapshot = (await repository.snapshot())!;
   const incident = snapshot.scenario.incidents.find(row => row.id === id);
   if (!incident) return json({ error: "Unknown emergency." }, 404);
   const weather = await getWeather(incident.location);
@@ -48,7 +49,7 @@ async function postIntelligence(request: Request) {
   if (!validEntityId(command.incidentId)) return json({ error: "Invalid emergency identifier." }, 400);
   const { repository, id: sessionId } = await requestSession();
   limitMutation(sessionId);
-  const snapshot = repository.snapshot()!;
+  const snapshot = (await repository.snapshot())!;
   const incident = snapshot.scenario.incidents.find(row => row.id === command.incidentId);
   if (!incident) return json({ error: "Unknown emergency." }, 404);
   if (command.action === "preview") {
@@ -83,7 +84,7 @@ async function postIntelligence(request: Request) {
   const weather = await getWeather(incident.location, command.refresh);
   const risk = weatherRisk(weather, incident, snapshot.scenario.restrictions.filter(row => row.active).length);
   if (risk && weather.current && snapshot.scenario.weatherRisk?.[incident.id] !== risk.level && Date.now() - Date.parse(weather.fetchedAt ?? "") < 10 * 60_000) {
-    const stored = repository.mutate({ id: randomUUID(), signature: "weather-risk" }, scenario => {
+    const stored = await repository.mutate({ id: randomUUID(), signature: "weather-risk" }, scenario => {
       const updated = recordWeatherRisk(scenario, incident.id, risk.level);
       if (!updated.changed) return { scenario: updated.scenario, result: { ok: true, message: "Weather baseline current." } };
       const alert = newAlert("Weather warning", `Operational weather estimate · ${risk.level}`, `${incident.name}. ${risk.recommendation} Application estimate from Open-Meteo.`,

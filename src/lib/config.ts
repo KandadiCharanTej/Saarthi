@@ -14,7 +14,7 @@ export const GPS_SPEED_OPTIONS = [1, 10, 30, 60, 120] as const;
 export const WEATHER_CACHE_TTL_MS = 300_000;
 export const WEATHER_MANUAL_COOLDOWN_MS = 30_000;
 
-export const SWARM_WORKFLOW_BUDGET_MS = 55_000;
+export const SWARM_WORKFLOW_BUDGET_MS = 40_000;
 export const SWARM_POLL_ACTIVE_MS = 575;
 export const SWARM_POLL_IDLE_MS = 2_200;
 

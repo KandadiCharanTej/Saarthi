@@ -6,6 +6,7 @@ import { optimise } from "@/lib/planning";
 import { addAlert, newAlert, simulate } from "@/lib/simulation";
 import type { AgentExecution, DeliveryRoute, OperationalEvent, Scenario, SimulationEvent, WorkflowRun } from "@/types/operations";
 import type { ScenarioRepository } from "@/server/db/repository";
+import type { AsyncScenarioStore } from "@/server/db/remote-store";
 import { runCoordination } from "./coordination";
 import { geminiConfig, geminiGenerator, recommend, type Generate } from "./gemini";
 import { agentInput, instructions, proposalId, specialists, validateProposals, type Specialist } from "./swarm-agents";
@@ -15,7 +16,7 @@ import { freezePositions } from "@/lib/tracking";
 
 export const activePhases = ["Queued", "Running", "Analysing", "Coordinating", "Validating", "Replanning"];
 type Trigger = { incidentId: string; reason: string; stages: Specialist[]; key?: string };
-type WriteFn = (description: string, update: (scenario: Scenario, workflow: WorkflowRun) => Scenario, queued?: boolean) => ReturnType<ScenarioRepository["mutate"]>;
+type WriteFn = (description: string, update: (scenario: Scenario, workflow: WorkflowRun) => Scenario, queued?: boolean) => Promise<ReturnType<ScenarioRepository["mutate"]>>;
 const targeted: Specialist[] = ["supplier", "fleet", "route", "logistics"];
 const routeOnly: Specialist[] = ["route", "logistics"];
 const SIMULATION_STAGES: Partial<Record<SimulationEvent["type"], Specialist[]>> = {
@@ -167,7 +168,7 @@ async function runSpecialists(write: WriteFn, context: SwarmContext, initialProv
       source: "demonstration", input: `Snapshot #${revision} · ${input.data.facts.length} evidence records · ${input.data.handover.length} handovers`,
       output: "", decision: "", tools: input.tools,
     };
-    const started = write("start specialist", (scenario, current) => log(setWorkflow({ ...scenario, executions: [...scenario.executions, record] },
+    const started = await write("start specialist", (scenario, current) => log(setWorkflow({ ...scenario, executions: [...scenario.executions, record] },
       { ...current, status: canDivert ? "Replanning" : stage === "logistics" ? "Coordinating" : "Analysing", currentAgent: stage, snapshotRevision: revision,
         messages: current.messages?.map(message => message.receiver === stage ? { ...message, processed: true } : message) }),
       current, `${stage} started`, input.tools.join(" · ")));
@@ -197,7 +198,7 @@ async function runSpecialists(write: WriteFn, context: SwarmContext, initialProv
     if (stage === "logistics") held = recommendation.evidenceIds.length ? recommendation.holdProposals : [];
     handover.push({ sender: stage, summary: recommendation.summary, payload: recommendation });
     const completedAt = now();
-    const finished = write("finish specialist", (scenario, current) => {
+    const finished = await write("finish specialist", (scenario, current) => {
       const message = { id: randomUUID(), workflowId: id, sender: stage, receiver: stages[index + 1] ?? "orchestrator",
         category: source === "demonstration" && !!config.key ? "warning" as const : "recommendation" as const,
         summary: recommendation.summary, evidenceIds: recommendation.evidenceIds, payload: recommendation, time: completedAt, processed: false };
@@ -268,16 +269,16 @@ function publishWorkflowOutcome(scenario: Scenario, current: WorkflowRun, contex
   return log({ ...next, executions: [...next.executions, execution] }, final, "Swarm validation completed", final.summary);
 }
 
-export async function executeSwarm(repository: ScenarioRepository, id: string, generate?: Generate, providerAllowed = true) {
+export async function executeSwarm(repository: ScenarioRepository | AsyncScenarioStore, id: string, generate?: Generate, providerAllowed = true) {
   const config = geminiConfig();
   const provider = providerAllowed ? generate ?? geminiGenerator(config) : undefined;
   const fallbackReason = provider ? "" : providerAllowed ? "GEMINI_API_KEY is unset. Deterministic exercise execution." : "Public Gemini request budget reached. Deterministic execution.";
-  const write: WriteFn = (description, update, queued = false) => repository.mutate({ id: randomUUID(), signature: description }, scenario => {
+  const write: WriteFn = (description, update, queued = false) => Promise.resolve(repository.mutate({ id: randomUUID(), signature: description }, scenario => {
     const workflow = scenario.workflows?.find(entry => entry.id === id);
     if (!workflow || !activePhases.includes(workflow.status) || (queued && workflow.status !== "Queued")) return { scenario, result: failed("Workflow is no longer available.") };
     return { scenario: update(scenario, workflow), result: ok(description, id) };
-  });
-  const claimed = write("claim", (scenario, workflow) =>
+  }));
+  const claimed = await write("claim", (scenario, workflow) =>
     log(setWorkflow(scenario, { ...workflow, status: "Running", source: provider ? "gemini" : "deterministic", model: provider ? config.model : undefined,
       snapshotRevision: undefined, summary: fallbackReason || "Gemini analysis requested." }), workflow, "Swarm started", fallbackReason || config.model), true);
   if (!claimed.result.ok) return;
@@ -301,10 +302,10 @@ export async function executeSwarm(repository: ScenarioRepository, id: string, g
   try {
     const outcome = await runSpecialists(write, context, provider, fallbackReason);
     if (!outcome) return;
-    write("validating", (scenario, current) => setWorkflow(scenario, { ...current, status: "Validating", currentAgent: "orchestrator" }));
-    write("publish", (scenario, current) => publishWorkflowOutcome(scenario, current, context, outcome));
+    await write("validating", (scenario, current) => setWorkflow(scenario, { ...current, status: "Validating", currentAgent: "orchestrator" }));
+    await write("publish", (scenario, current) => publishWorkflowOutcome(scenario, current, context, outcome));
   } catch {
-    write("workflow failure", (scenario, current) => addAlert(setWorkflow(scenario, { ...current, status: "Failed", currentAgent: undefined, completedAt: now(),
+    await write("workflow failure", (scenario, current) => addAlert(setWorkflow(scenario, { ...current, status: "Failed", currentAgent: undefined, completedAt: now(),
       summary: "Execution failed. Retry the workflow after reviewing the operational records." }),
       newAlert("Agent failure", "Swarm execution failed", "Partial activity remains available in the execution timeline.", "High", current.incidentId)));
   }

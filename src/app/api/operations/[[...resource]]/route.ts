@@ -15,6 +15,7 @@ import { resourceIds, type Scenario } from "@/types/operations";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 type Context = { params: Promise<{ resource?: string[] }> };
 const json = jsonResponse;
 const error = apiError;
@@ -101,7 +102,7 @@ export async function GET(request: Request, context: Context) {
     if (id && !validEntityId(id)) return error(400, "Invalid record identifier.");
     const { repository, id: sessionId, scope } = await requestSession();
     const tag = request.headers.get("If-None-Match")?.match(/^"scenario-(\d+)(?:-([a-f0-9]{16}))?"$/);
-    const snapshot = repository.snapshot(!entity && tag && tag[2] === scope ? Number(tag[1]) : undefined);
+    const snapshot = await repository.snapshot(!entity && tag && tag[2] === scope ? Number(tag[1]) : undefined);
     if (!snapshot) return new Response(null, { status: 304, headers: NO_STORE_HEADERS });
     const { scenario, revision } = snapshot;
     if (!entity) return Response.json(snapshotSchema.parse({ ...snapshot, scope }), { headers: { ...NO_STORE_HEADERS, ETag: `"scenario-${revision}${scope ? `-${scope}` : ""}"` } });
@@ -166,9 +167,9 @@ async function mutate(request: Request, context: Context) {
       return error(403, "This operation is unavailable in the public exercise.");
     const { repository, id: sessionId, scope } = await requestSession({ create: false });
     limitMutation(sessionId);
-    const external = command.data.action === "planRoutes" ? (await externalRouting.plan(repository.snapshot()!.scenario,
+    const external = command.data.action === "planRoutes" ? (await externalRouting.plan((await repository.snapshot())!.scenario,
       command.data.supplierId, command.data.campId)).routes : undefined;
-    const result = repository.mutate({ ...receipt.data,
+    const result = await repository.mutate({ ...receipt.data,
       signature: createHash("sha256").update(JSON.stringify(command.data)).digest("hex") }, scenario => {
       if (command.data.action === "cancelSwarm") return cancelSwarm(scenario, command.data.id);
       if (command.data.action === "runSwarm") {
