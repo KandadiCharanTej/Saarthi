@@ -1,10 +1,11 @@
-import { Activity, Bell, Boxes, ChartNoAxesCombined, CloudRain, Crosshair, GitBranch, ListChecks, Map, PackageCheck, Settings2, Truck, Workflow } from "lucide-react";
+import { Activity, Bell, Boxes, ChartNoAxesCombined, CloudRain, Crosshair, FlaskConical, GitBranch, ListChecks, Map, PackageCheck, Settings2, Truck, Workflow } from "lucide-react";
 
 export const navigation = [
   { title: "Command", items: [
     { label: "Command Centre", path: "/", icon: Activity },
     { label: "Disaster Intelligence", path: "/disasters", icon: CloudRain },
     { label: "Operations Map", path: "/map", icon: Map },
+    { label: "Crisis Simulation", path: "/simulation", icon: FlaskConical },
   ] },
   { title: "Logistics", items: [
     { label: "Demand Management", path: "/demand", icon: ListChecks },

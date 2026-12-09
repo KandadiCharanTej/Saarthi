@@ -89,7 +89,7 @@ export function Empty({ title = "No matching records", detail = "Try another sea
 
 export function DataTable({ headers, children, empty = false }: { headers: string[]; children: ReactNode; empty?: boolean }) {
   if (empty) return <Empty />;
-  return <div className="table-scroll"><table><thead><tr>{headers.map(header => <th key={header} scope="col">{header}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;
+  return <div className="table-scroll"><table><thead><tr>{headers.map(header => <th key={header} scope="col">{header || <span className="sr-only">Actions</span>}</th>)}</tr></thead><tbody>{children}</tbody></table></div>;
 }
 
 export function Details({ children }: { children: ReactNode }) {

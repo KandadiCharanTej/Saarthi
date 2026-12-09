@@ -14,7 +14,7 @@ export const instructions: Record<Specialist, string> = {
   supplier: "Supplier Intelligence. Explain feasible allocations, stock commitments and alternatives. Flag credible warehouse or inventory conflicts.",
   fleet: "Fleet Allocation. Explain payload limits, compatibility and alternate vehicles. Flag conflicting assignments or unresolved shipments.",
   route: "Route Intelligence. Assess tool-generated simulated routes, known blockages and diversions. Discuss uncertainty without inventing geography or claiming safety.",
-  logistics: "Logistics Coordination. Consolidate the handovers into a plan for operator review. Only hold captured proposals for concrete operational concerns and cite evidence.",
+  logistics: "Logistics Coordination. Consolidate the handovers into a plan for operator review. Only hold captured proposals for specific, evidenced concerns beyond normal simulation limitations. Do not hold all plans merely because the incident or road conditions are simulated.",
 };
 const inputSchema = z.object({
   incidentId: z.string().min(1), revision: z.number().int().positive(), facts: z.array(z.unknown()).max(24),

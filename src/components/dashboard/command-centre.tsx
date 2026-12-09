@@ -9,6 +9,8 @@ import { useOperations } from "@/store/operations";
 import { useInterface } from "@/store/interface";
 import { Badge, Button, PageHeader, Panel, Progress } from "@/components/ui/primitives";
 import { OperationsMap } from "@/components/maps/operations-map";
+import { WeatherPanel } from "@/components/workspaces/weather-panel";
+import { GuidedDemo } from "@/components/workspaces/guided-demo";
 import { DemandSupplyChart, DistributionPanel, OrderChart, ReadinessPanel } from "@/components/charts/operations-charts";
 
 function SwarmBrief() {
@@ -53,6 +55,7 @@ export function CommandCentre() {
   ];
   return <div className="command-page">
     <PageHeader title="Emergency Command Centre" description="Operational overview of the Hyderabad relief response." action={<>
+      <GuidedDemo />
       <Button onClick={() => showSimulation(true)}><FlaskConical size={16} /> Crisis Simulation</Button>
       <Button variant="primary" onClick={() => edit({ kind: "incident" })}><Plus size={17} /> Create Emergency</Button>
     </>} />
@@ -92,6 +95,7 @@ export function CommandCentre() {
         <Link href="/map" className="button button-secondary"><MapPin size={17} /> Open operations map</Link>
       </div>
     </section>
+    <WeatherPanel />
     <div className="analytics-grid"><DemandSupplyChart /><OrderChart /><DistributionPanel /><ReadinessPanel /></div>
   </div>;
 }

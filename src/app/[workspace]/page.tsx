@@ -9,10 +9,11 @@ import { Fleet, MapWorkspace, Routes } from "@/components/workspaces/map-workspa
 import { Orders } from "@/components/workspaces/orders";
 import { Swarm } from "@/components/workspaces/swarm";
 import { Alerts, Analytics, Settings } from "@/components/workspaces/system";
+import { CrisisWorkspace } from "@/components/workspaces/simulation";
 
 const screens = {
   disasters: Disasters, map: MapWorkspace, demand: Demand, suppliers: Suppliers, fleet: Fleet, routes: Routes,
-  operations: Orders, swarm: Swarm, analytics: Analytics, alerts: Alerts, settings: Settings,
+  operations: Orders, swarm: Swarm, analytics: Analytics, alerts: Alerts, settings: Settings, simulation: CrisisWorkspace,
 };
 type PageProps = { params: Promise<{ workspace: string }> };
 export const dynamicParams = false;

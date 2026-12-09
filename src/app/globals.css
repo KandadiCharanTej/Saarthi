@@ -564,3 +564,10 @@ input[type="checkbox"] { accent-color: var(--sky); width: 15px; height: 15px; ma
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }
 }
+.weather-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(110px,1fr)); gap: .75rem; }
+.weather-grid small,.forecast-strip small { display:block; color: var(--muted); }
+.forecast-strip { display:flex; gap:.55rem; overflow-x:auto; }
+.forecast-strip > div { flex:0 0 105px; border:1px solid var(--border); border-radius:6px; padding:.45rem; }
+.osm-public .leaflet-tile-pane { filter: invert(.9) hue-rotate(170deg) saturate(.72); }
+.map-entities { padding: .5rem .85rem; }
+.map-entities summary, .map-entities button { min-height: 28px; }

@@ -1,0 +1,13 @@
+.git
+.next
+.next-dev
+node_modules
+.env*
+.reliefswarm
+**/*.sqlite*
+*.log
+coverage
+test-results
+playwright-report
+*.tsbuildinfo
+next-env.d.ts

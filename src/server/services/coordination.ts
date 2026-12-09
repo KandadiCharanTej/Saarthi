@@ -11,7 +11,7 @@ export function nextId(records: { id: string }[], prefix: string, digits = 3, in
   return prefix + String(maximum + 1).padStart(digits, "0");
 }
 
-export function runCoordination(scenario: Scenario, incidentId: string, requestId?: string, reviewed?: { workflow: WorkflowRun; plan: ReturnType<typeof optimise> }): { scenario: Scenario; result: Result; payload?: unknown } {
+export function runCoordination(scenario: Scenario, incidentId: string, requestId?: string, reviewed?: { workflow: WorkflowRun; plan: ReturnType<typeof optimise>; reviewNotes?: Map<string, string> }): { scenario: Scenario; result: Result; payload?: unknown } {
   const incident = scenario.incidents.find(entry => entry.id === incidentId);
   if (!incident || ["Closed", "Contained"].includes(incident.status) || (requestId && !scenario.requests.some(request => request.id === requestId && request.incidentId === incidentId))) {
     return { scenario, result: { ok: false, message: "Choose an active incident and a request that belongs to it." } };
@@ -39,6 +39,7 @@ export function runCoordination(scenario: Scenario, incidentId: string, requestI
       id, requestId: delivery.requestId, supplierId: delivery.supplierId, suggestedVehicleId: delivery.vehicle.id, routeId: delivery.route.id,
       priority: delivery.priority, items: delivery.items, status: "Pending approval", etaMinutes: delivery.route.minutes,
       created: time, updated: time, workflowId, history: [event],
+      reviewNote: reviewed?.reviewNotes?.get(delivery.vehicle.id),
     };
     orders.push(order);
     events.push(event);

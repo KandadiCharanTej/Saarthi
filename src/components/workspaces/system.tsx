@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, CloudRain, Database, FlaskConical, GitBranch, Radio, RotateCcw, Workflow } from "lucide-react";
+import { Bell, Check, CloudRain, Database, FlaskConical, GitBranch, Radio, RotateCcw, Workflow } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useEffect, useState } from "react";
@@ -108,7 +108,7 @@ export function Analytics() {
   </>;
 }
 
-type IntegrationStatus = { gemini: boolean; weather: boolean; routing: boolean };
+type IntegrationStatus = { configured: { gemini: boolean }; swarm: { model: string | null }; integrations: { routing: { status: string; lastSuccess?: string } } };
 export function Settings() {
   const scenario = useOperations(state => state.scenario);
   const preferences = useOperations(state => state.preferences);
@@ -117,21 +117,28 @@ export function Settings() {
   const reset = useOperations(state => state.resetScenario);
   const [confirm, setConfirm] = useState(false);
   const [status, setStatus] = useState<IntegrationStatus>();
+  const [weatherHealth, setWeatherHealth] = useState<{ state: string; fetchedAt?: string; error?: string }>();
   const [error, setError] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     void fetch("/api/status", { signal: controller.signal }).then(response => {
       if (!response.ok) throw new Error("Status unavailable");
-      return response.json() as Promise<{ configured: IntegrationStatus }>;
-    }).then(data => setStatus(data.configured)).catch(() => { if (!controller.signal.aborted) setError(true); });
+      return response.json() as Promise<IntegrationStatus>;
+    }).then(setStatus).catch(() => { if (!controller.signal.aborted) setError(true); });
+    void fetch(`/api/intelligence?incidentId=${encodeURIComponent(preferences.operationId)}`, { signal: controller.signal }).then(response => response.json())
+      .then(data => setWeatherHealth(data.weather)).catch(() => { if (!controller.signal.aborted) setWeatherHealth({ state: "Unavailable" }); });
     return () => controller.abort();
-  }, []);
+  }, [preferences.operationId]);
+  const gemini = [...scenario.executions].reverse().find(row => row.source === "provider" && row.completedAt);
   const integrations = [
     { name: "OpenStreetMap / Stadia Maps", note: "Basemap tiles over HTTPS", icon: Radio, state: "External basemap" },
-    { name: "Gemini", note: "Agent provider and orchestration", icon: Workflow, state: status?.gemini ? "Key configured · inactive" : "Demo provider" },
-    { name: "Weather provider", note: "Forecasts and emergency warnings", icon: CloudRain, state: status?.weather ? "Key configured · inactive" : "Simulated" },
-    { name: "Routing provider", note: "Road network route calculation", icon: GitBranch, state: status?.routing ? "Key configured · inactive" : "Simulated" },
+    { name: "Gemini", note: gemini ? `${gemini.model ?? "Gemini"} · last generation ${formatTime(gemini.completedAt!)} IST` : status?.swarm.model ?? "Configure GEMINI_API_KEY to enable contextual analysis.", icon: Workflow,
+      state: gemini ? "Connected" : status?.configured.gemini ? "Configured" : "Deterministic fallback" },
+    { name: "Open-Meteo", note: weatherHealth?.error ?? (weatherHealth?.fetchedAt ? `Last successful request ${formatTime(weatherHealth.fetchedAt)} IST` : "Forecast models and operational estimates"), icon: CloudRain, state: weatherHealth?.state ?? "Checking…" },
+    { name: "OSRM", note: status?.integrations.routing.lastSuccess ? `Last route calculation ${formatTime(status.integrations.routing.lastSuccess)} IST` : "External road geometry with simulated network fallback", icon: GitBranch, state: status?.integrations.routing.status ?? "Checking…" },
     { name: "Scenario storage", note: "Transactional SQLite with shared revisions", icon: Database, state: "Persistent" },
+    { name: "Event system", note: "Shared notifications and audit entries", icon: Bell, state: "Connected" },
+    { name: "GPS simulation", note: "Interpolation from the shared scenario clock", icon: Radio, state: scenario.tracking?.startedAt !== undefined ? "Running" : "Ready" },
   ];
   return <>
     <PageHeader title="Settings" description="Configure the operations workspace and inspect data sources and integration readiness." />

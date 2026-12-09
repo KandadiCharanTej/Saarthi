@@ -6,10 +6,11 @@ import { commandSchema, mutationResponse, receiptSchema, snapshotSchema } from "
 import { metrics, orderContext, resourceTotals, stockLevels } from "@/lib/operations";
 import { assessDemand, optimise, planningAssumptions, priorityWeights, rankSuppliers, rankVehicles } from "@/lib/planning";
 import { bestRoute } from "@/lib/routing";
-import { getRepository } from "@/server/db/repository";
+import { limitAnalysis, limitMutation, publicDemo, readJson, RequestError, requestSession, requireSameOrigin, takeAiBudget, validEntityId } from "@/server/http";
 import { execute } from "@/server/services/execute";
 import { assignedWeight } from "@/server/services/orders";
 import { cancelSwarm, executeSwarm, manualTrigger, queueSwarm, triggerFor } from "@/server/services/swarm";
+import { externalRouting } from "@/server/services/external-routing";
 import { resourceIds, type Scenario } from "@/types/operations";
 
 export const runtime = "nodejs";
@@ -25,17 +26,6 @@ const named = {
   events: "events", alerts: "alerts", executions: "executions", workflows: "workflows",
 } as const;
 const find = <T extends { id: string }>(array: T[], id?: string) => array.find(row => row.id === id);
-
-function sameOrigin(request: Request) {
-  const origin = request.headers.get("origin");
-  if (!origin) return true;
-  if (request.headers.get("sec-fetch-site") === "cross-site") return false;
-  try {
-    const caller = new URL(origin);
-    const host = request.headers.get("host") ?? new URL(request.url).host;
-    return ["http:", "https:"].includes(caller.protocol) && caller.host === host;
-  } catch { return false; }
-}
 
 function collection(scenario: Scenario, name: keyof typeof named) {
   if (name === "vehicles") return scenario.vehicles.map(vehicle => ({
@@ -56,14 +46,17 @@ export async function GET(request: Request, context: Context) {
   try {
     const [entity, id, third] = (await context.params).resource ?? [];
     if (third) return error(404, "Collection does not exist.");
-    const repository = getRepository();
-    const tag = request.headers.get("If-None-Match")?.match(/^"scenario-(\d+)"$/);
-    const snapshot = repository.snapshot(!entity && tag ? Number(tag[1]) : undefined);
+    if (id && !validEntityId(id)) return error(400, "Invalid record identifier.");
+    const { repository, id: sessionId, scope } = await requestSession();
+    const tag = request.headers.get("If-None-Match")?.match(/^"scenario-(\d+)(?:-([a-f0-9]{16}))?"$/);
+    const snapshot = repository.snapshot(!entity && tag && tag[2] === scope ? Number(tag[1]) : undefined);
     if (!snapshot) return new Response(null, { status: 304, headers });
     const { scenario, revision } = snapshot;
-    if (!entity) return Response.json(snapshotSchema.parse(snapshot), { headers: { ...headers, ETag: `"scenario-${revision}"` } });
+    if (!entity) return Response.json(snapshotSchema.parse({ ...snapshot, scope }), { headers: { ...headers, ETag: `"scenario-${revision}${scope ? `-${scope}` : ""}"` } });
     const search = new URL(request.url).searchParams;
     const incidentId = search.get("incidentId") ?? operationId;
+    if (!validEntityId(incidentId)) return error(400, "Invalid emergency identifier.");
+    if (["allocation", "demand-assessment", "recommendations", "fleet-recommendations"].includes(entity)) limitAnalysis(sessionId);
     if (entity === "dashboard") return json({ data: { ...metrics(scenario, incidentId), resources: resourceTotals(scenario),
       criticalAlerts: scenario.alerts.filter(alert => alert.severity === "Critical" && !alert.read).length }, revision });
     if (entity === "planning-config") return json({ data: scenario.planning ?? { rates: planningAssumptions, weights: priorityWeights }, revision });
@@ -112,7 +105,8 @@ export async function GET(request: Request, context: Context) {
     const data = id ? records.find(record => record.id === id) : records;
     return data ? json({ data, revision }) : error(404, "Record does not exist.");
   } catch (issue) {
-    console.error("ReliefSwarm read failed", issue);
+    if (issue instanceof RequestError) return error(issue.status, issue.message);
+    console.error("ReliefSwarm operational read failed.");
     return failure();
   }
 }
@@ -127,9 +121,10 @@ async function mutate(request: Request, context: Context) {
   try {
     const [entity, id, action, extra] = (await context.params).resource ?? [];
     if (extra) return error(404, "Operation does not exist.");
-    if (!sameOrigin(request)) return error(403, "Use a same-origin request.");
+    requireSameOrigin(request);
+    if (id && !validEntityId(id)) return error(400, "Invalid record identifier.");
     const method = request.method;
-    const body = method === "DELETE" ? {} : await request.json().catch(() => undefined);
+    const body = method === "DELETE" ? {} : await readJson(request);
     if (body === undefined || !body || typeof body !== "object" || Array.isArray(body)) return error(400, "Supply a JSON object.");
     let input: unknown = body;
     if (entity) {
@@ -152,7 +147,12 @@ async function mutate(request: Request, context: Context) {
     const receipt = receiptSchema.safeParse({ id: request.headers.get("Idempotency-Key") ?? randomUUID(),
       revision: ifMatch === null ? undefined : Number(ifMatch.match(/^"scenario-(\d+)"$/)?.[1]) });
     if (!receipt.success) return error(400, "Invalid mutation key or scenario revision.");
-    const repository = getRepository();
+    if (publicDemo() && ["savePlanning", "pauseSwarm", "tickSwarm", "resetSwarm"].includes(command.data.action))
+      return error(403, "This operation is unavailable in the public exercise.");
+    const { repository, id: sessionId, scope } = await requestSession({ create: false });
+    limitMutation(sessionId);
+    const external = command.data.action === "planRoutes" ? (await externalRouting.plan(repository.snapshot()!.scenario,
+      command.data.supplierId, command.data.campId)).routes : undefined;
     const result = repository.mutate({ ...receipt.data,
       signature: createHash("sha256").update(JSON.stringify(command.data)).digest("hex") }, scenario => {
       if (command.data.action === "cancelSwarm") return cancelSwarm(scenario, command.data.id);
@@ -160,7 +160,7 @@ async function mutate(request: Request, context: Context) {
         const queued = queueSwarm(scenario, manualTrigger(command.data.incidentId));
         return { ...queued, payload: { swarmId: queued.result.ok ? queued.result.id : undefined } };
       }
-      const applied = execute(scenario, command.data);
+      const applied = execute(scenario, command.data, external);
       if (!applied.result.ok || applied.scenario === scenario) return applied;
       const trigger = triggerFor(command.data, applied.scenario, applied.result.id, scenario);
       if (!trigger) return applied;
@@ -168,12 +168,16 @@ async function mutate(request: Request, context: Context) {
       return queued.result.ok ? { ...applied, scenario: queued.scenario, payload: { swarmId: queued.result.id } } : applied;
     });
     const swarmId = (result.payload as { swarmId?: string } | undefined)?.swarmId;
-    if (result.result.ok && swarmId) after(() => executeSwarm(repository, swarmId));
+    if (result.result.ok && swarmId && !result.replayed) {
+      const providerAllowed = takeAiBudget(sessionId);
+      after(() => executeSwarm(repository, swarmId, undefined, providerAllowed));
+    }
     const code = !result.result.ok ? result.result.message.includes("does not exist") ? 404 : 409
       : method === "POST" && entity && !id && !result.replayed ? 201 : 200;
-    return json(mutationResponse.parse(result), code);
+    return json(mutationResponse.parse({ ...result, scope }), code);
   } catch (issue) {
-    console.error("ReliefSwarm mutation failed", issue);
+    if (issue instanceof RequestError) return error(issue.status, issue.message);
+    console.error("ReliefSwarm operational mutation failed.");
     return failure();
   }
 }

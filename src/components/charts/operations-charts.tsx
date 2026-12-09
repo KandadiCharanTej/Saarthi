@@ -15,7 +15,7 @@ export function DemandSupplyChart() {
   const data = resourceTotals(scenario).map(row => ({ ...row, label: row.id === "first-aid" ? "First aid" : row.id[0].toUpperCase() + row.id.slice(1) }));
   return <Panel title="Demand vs. available supply" subtitle="Outstanding and unreserved units across all suppliers" className="chart-panel">
     <div className="chart-legend"><span><i style={{ background: "#38bdf8" }} />Outstanding demand</span><span><i style={{ background: "#2dd4bf" }} />Available stock</span></div>
-    <div className="chart-frame" role="img" aria-label="Bar chart comparing outstanding demand and available stock for the seven resource categories">
+    <div className="chart-frame" role="img" aria-label={`Outstanding demand and available stock. ${data.map(row => `${row.name}: ${row.unmet} outstanding, ${row.available} available (${row.unit})`).join("; ")}`}>
       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
         <BarChart data={data} margin={{ left: 1, right: 12, top: 10, bottom: 1 }} barGap={5}>
           <CartesianGrid vertical={false} stroke="#253446" strokeDasharray="3 4" />

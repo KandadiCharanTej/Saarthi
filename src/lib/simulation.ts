@@ -1,6 +1,7 @@
 import { bestRoute, candidateRoutes, routeFeasible, segmentId } from "@/lib/routing";
-import { distanceKm, metrics, orderContext, orderWeight, percent, requestProgress, reserveStatuses, routeDistance, stockLevels } from "@/lib/operations";
+import { distanceKm, metrics, orderContext, orderWeight, percent, requestProgress, reserveStatuses, resourceTotals, routeDistance, stockLevels } from "@/lib/operations";
 import { optimise, rankSuppliers, rankVehicles } from "@/lib/planning";
+import { elapsedTime, freezePositions, interpolate, track } from "@/lib/tracking";
 import type { Alert, DeliveryRoute, ReliefRequest, Scenario, SimulationEvent } from "@/types/operations";
 
 export function newAlert(category: Alert["category"], title: string, detail: string, severity: Alert["severity"], entityId?: string): Alert {
@@ -28,7 +29,7 @@ export function changeVehicleStatus(scenario: Scenario, id: string, status: Scen
   return { ...scenario, vehicles, orders, routes };
 }
 
-export function simulate(scenario: Scenario, event: SimulationEvent, operationId: string): { scenario: Scenario; message: string } {
+export function simulate(scenario: Scenario, event: SimulationEvent, operationId: string, alternatives: DeliveryRoute[] = []): { scenario: Scenario; message: string } {
   const finish = (next: Scenario, alert: Alert) => ({ scenario: addAlert(next, alert), message: alert.title });
   const unchanged = (message: string) => ({ scenario, message });
   switch (event.type) {
@@ -80,6 +81,30 @@ export function simulate(scenario: Scenario, event: SimulationEvent, operationId
       } : entry);
       return finish({ ...scenario, suppliers }, newAlert("Critical supply shortage", `${supplier.name} lost half its unreserved stock`, "Existing order reservations were preserved.", "Critical", supplier.id));
     }
+    case "supplier-unavailable": {
+      const supplier = scenario.suppliers.find(entry => entry.id === event.supplierId);
+      if (!supplier?.available) return unchanged("Choose an available supplier.");
+      const time = new Date().toISOString();
+      const affected = scenario.orders.filter(order => order.supplierId === supplier.id && !order.stockIssued && ["Approved", "Assigned"].includes(order.status));
+      const orders = scenario.orders.map(order => !affected.includes(order) ? order : {
+        ...order, status: "Replanning required" as const, resumeStatus: "Assigned" as const, updated: time,
+        history: [...order.history, { id: crypto.randomUUID(), time, title: "Warehouse unavailable", detail: "Existing reservation held for review.", severity: "High" as const }],
+      });
+      return finish({ ...scenario, orders, comparison: undefined, suppliers: scenario.suppliers.map(row => row.id === supplier.id ? { ...row, available: false, updated: time } : row) },
+        newAlert("Supplier unavailable", `${supplier.name} disabled in the exercise`, `${affected.length} reserved shipments require reassessment.`, "High", supplier.id));
+    }
+    case "delivery-delay": {
+      const order = scenario.orders.find(row => row.id === event.orderId && row.stockIssued && ["Dispatched", "In transit"].includes(row.status));
+      if (!order) return unchanged("Choose a dispatched delivery.");
+      const time = Date.now();
+      const route = scenario.routes.find(row => row.id === order.routeId);
+      const progress = route && scenario.tracking ? track(scenario, order, route, time).progress : order.progress;
+      const alert = newAlert("Delivery delay", `${order.id} delayed by ${event.minutes} min`, "The exercise ETA increased; assigned cargo remains committed.", "High", order.id);
+      return finish({ ...freezePositions(scenario, time), orders: scenario.orders.map(row => row.id === order.id ? {
+        ...row, status: "Delayed", etaMinutes: row.etaMinutes + event.minutes, progress, trackingSince: elapsedTime(scenario, time),
+        updated: alert.time, history: [...row.history, alert],
+      } : row) }, alert);
+    }
     case "critical-request": {
       const camp = scenario.camps.find(entry => entry.id === event.campId);
       if (!camp || !scenario.incidents.some(incident => incident.id === event.incidentId)) return unchanged("Choose a camp and an operation.");
@@ -95,16 +120,17 @@ export function simulate(scenario: Scenario, event: SimulationEvent, operationId
       if (!order || !order.stockIssued || !["Dispatched", "In transit"].includes(order.status)) return unchanged("Choose an active dispatched order.");
       const route = scenario.routes.find(entry => entry.id === order.routeId);
       if (!route || !routeFeasible(route, scenario.restrictions) || !order.vehicleId) return unchanged("The delivery requires a feasible route and assigned vehicle.");
-      const progress = Math.min(95, (order.progress ?? 0) + 25);
-      if (progress === order.progress) return unchanged("Confirm receipt in Relief Operations to complete this delivery.");
-      const point = route.path[Math.floor((route.path.length - 1) * progress / 100)];
+      const baseline = scenario.tracking ? track(scenario, order, route, Date.now()).progress : order.progress ?? 0;
+      if (baseline >= 95) return unchanged("Confirm receipt in Relief Operations to complete this delivery.");
+      const progress = Math.min(95, baseline + 25);
+      const point = interpolate(route.path, progress / 100);
       const time = new Date().toISOString();
       const update = { id: crypto.randomUUID(), time, title: `${order.id} · delivery progress`, detail: `Simulated position advanced to ${progress}% of the route.`, severity: "Low" as const, entityId: order.id };
-      return { scenario: { ...scenario, orders: scenario.orders.map(entry => entry.id === order.id ? { ...entry, status: "In transit", progress, updated: time, history: [...entry.history, update] } : entry),
+      return { scenario: { ...scenario, orders: scenario.orders.map(entry => entry.id === order.id ? { ...entry, status: "In transit", progress, trackingSince: elapsedTime(scenario, Date.parse(time)), updated: time, history: [...entry.history, update] } : entry),
         vehicles: scenario.vehicles.map(entry => entry.id === order.vehicleId ? { ...entry, location: point, area: "Simulated corridor", updated: time } : entry), events: [update, ...scenario.events] }, message: update.title };
     }
     case "replan":
-      return replan(scenario, operationId);
+      return replan(scenario, operationId, alternatives);
     case "reject-plan": {
       const comparison = scenario.comparison;
       if (!comparison || comparison.approved || comparison.rejected) return unchanged("There is no revised plan awaiting review.");
@@ -159,6 +185,7 @@ export function simulate(scenario: Scenario, event: SimulationEvent, operationId
             const assignment = assignments.find(entry => entry.orderId === order.id);
             return assignment ? { ...order, routeId: assignment.routeId, supplierId: assignment.supplierId ?? order.supplierId, vehicleId: assignment.vehicleId, status: assignment.resumeStatus,
               resumeStatus: undefined, progress: order.stockIssued ? 0 : order.progress, updated: event.time,
+              trackingSince: elapsedTime(scenario, Date.parse(event.time)),
               etaMinutes: scenario.routes.find(route => route.id === assignment.routeId)?.minutes ?? order.etaMinutes,
               history: [...order.history, { ...event, id: crypto.randomUUID(), entityId: order.id }] } : order;
           }),
@@ -197,7 +224,7 @@ export function applyRoadRestriction(scenario: Scenario, restriction: Scenario["
   return { scenario: next, message: restriction.active ? `${restriction.name} blocked` : `${restriction.name} restriction lifted` };
 }
 
-function replan(scenario: Scenario, operationId: string) {
+function replan(scenario: Scenario, operationId: string, alternatives: DeliveryRoute[]) {
   const impacted = scenario.orders.filter(order => ["Replanning required", "Blocked"].includes(order.status) &&
     scenario.requests.some(request => request.id === order.requestId && request.incidentId === operationId));
   const blocked = scenario.routes.filter(route => route.status === "Blocked");
@@ -214,7 +241,9 @@ function replan(scenario: Scenario, operationId: string) {
     const previous = scenario.routes.find(route => route.id === order.routeId);
     const position = vehicle?.location ?? (order.stockIssued ? previous?.path[Math.floor(previous.path.length / 2)] : undefined);
     let warehouse = supplier.id;
-    let route = position && order.stockIssued ? candidateRoutes(scenario, warehouse, camp.id, 1, position)[0] : bestRoute(scenario, warehouse, camp.id);
+    const external = alternatives.find(route => route.source === "external" && route.supplierId === warehouse && route.campId === camp.id &&
+      distanceKm(position && order.stockIssued ? position : supplier.location, route.path[0]) < 0.6 && routeFeasible(route, scenario.restrictions));
+    let route = external ?? (position && order.stockIssued ? candidateRoutes(scenario, warehouse, camp.id, 1, position)[0] : bestRoute(scenario, warehouse, camp.id));
     if (!order.stockIssued && (!supplier.available || supplier.access === "Closed" || !route)) {
       const primary = order.items[0];
       const alternatives = rankSuppliers(scenario, request, primary.resource, primary.quantity).filter(candidate => candidate.supplierId !== supplier.id);
@@ -261,12 +290,14 @@ function replan(scenario: Scenario, operationId: string) {
   const fulfilment = percent(scoped.reduce((total, request) => total + request.delivered, 0), scoped.reduce((total, request) => total + request.required, 0));
   const utilised = percent(counts.engaged.length, scenario.vehicles.length);
   const supply = optimise(scenario, operationId);
-  const stats = { fulfilment, utilisation: utilised, shortage: supply.unfulfilled, criticalServed: demand.filter(request => request.priority === "Critical" && requestProgress(scenario, request.id).status === "Fulfilled").length };
+  const stats = { fulfilment, utilisation: utilised, shortage: supply.unfulfilled,
+    resources: resourceTotals(scenario).map(row => ({ resource: row.id, shortage: row.shortage, committed: impacted.flatMap(order => order.items).filter(item => item.resource === row.id).reduce((sum, item) => sum + item.quantity, 0) })),
+    criticalServed: demand.filter(request => request.priority === "Critical" && requestProgress(scenario, request.id).status === "Fulfilled").length };
   const first = changes[0];
   const original = { name: first.original?.name ?? "Previous delivery plan", routeId: first.original?.id ?? "", minutes: changes.reduce((sum, pair) => sum + (pair.original?.minutes ?? 0), 0),
-    kilometers: changes.reduce((sum, pair) => sum + routeDistance(pair.original?.path ?? []), 0), vehicles: impacted.filter(order => order.vehicleId).length, ...stats };
+    kilometers: changes.reduce((sum, pair) => sum + (pair.original?.kilometers ?? routeDistance(pair.original?.path ?? [])), 0), vehicles: impacted.filter(order => order.vehicleId).length, ...stats };
   const revised = { name: first.revised.name, routeId: first.revised.id, minutes: changes.reduce((sum, pair) => sum + pair.revised.minutes, 0),
-    kilometers: changes.reduce((sum, pair) => sum + routeDistance(pair.revised.path), 0), vehicles: proposedVehicles.size, ...stats };
+    kilometers: changes.reduce((sum, pair) => sum + (pair.revised.kilometers ?? routeDistance(pair.revised.path)), 0), vehicles: proposedVehicles.size, ...stats };
   return { scenario: addAlert({ ...scenario, routes, comparison: { original, revised, approved: false, assignments, impacted: impacted.length, unresolved }, conflictResolved: false },
     newAlert("Approval required", "Exercise diversion ready for review", `${assignments.length} proposed delivery changes, ${unresolved.length} unresolved.`, "High", revised.routeId)), message: "Revised plan ready for approval" };
 }

@@ -47,6 +47,10 @@ test("seven specialists pass validated handovers; mocked Gemini holds only a kno
     assert.ok(workflow?.conflicts?.some(conflict => conflict.includes("held for operator review")));
     assert.equal(final.executions.filter(entry => entry.workflowId === id).length, 8);
     assert.ok(final.orders.filter(order => order.workflowId === id).every(order => order.status === "Pending approval" && !order.stockIssued));
+    const flagged = final.orders.find(order => order.workflowId === id && order.reviewNote);
+    assert.ok(flagged);
+    assert.equal(execute(final, { action: "changeOrder", id: flagged.id, status: "Approved" }).result.ok, false);
+    assert.equal(execute(final, { action: "changeOrder", id: flagged.id, status: "Approved", acknowledgeReview: true }).result.ok, true);
     await executeSwarm(repository, id, async () => { throw new Error("Duplicate execution"); });
     assert.equal(repository.snapshot()!.scenario.orders.length, final.orders.length);
   } finally { repository.close(); }

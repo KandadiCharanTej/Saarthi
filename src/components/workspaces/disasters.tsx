@@ -1,5 +1,7 @@
 "use client";
 
+import { WeatherPanel } from "./weather-panel";
+
 import { CloudRain, Crosshair, MapPin, Pencil, Plus, Radio, UsersRound } from "lucide-react";
 import { useState } from "react";
 import { Badge, Button, Detail, Details, Empty, Filter, Modal, PageHeader, Panel, SearchBox } from "@/components/ui/primitives";
@@ -29,6 +31,7 @@ export function Disasters() {
     <PageHeader title="Disaster Intelligence" description="Monitor incidents, affected areas, infrastructure disruptions, and response priorities."
       action={<><Button onClick={() => edit({ kind: "region" })}><Plus size={16} /> Add region</Button>
         <Button variant="primary" onClick={() => edit({ kind: "incident" })}><Plus size={16} /> Create Emergency</Button></>} />
+    <WeatherPanel expanded />
     <SummaryStrip items={[{ label: "Active incidents", value: active.length }, { label: "Critical incidents", value: active.filter(entry => entry.severity === "Critical").length }, {
       label: "Affected regions", value: new Set(active.flatMap(entry => entry.regionIds)).size,
     }, { label: "Weather source", value: "Simulated", detail: "Scenario bulletins" }]} />

@@ -47,9 +47,9 @@ export function Orders() {
   function close() { setError(""); setVehicle(""); setRoute(""); setConfirmation(undefined); focus.close(); }
   async function advance(next: OrderStatus) {
     if (!selected || saving) return;
-    if ((next === "Cancelled" || next === "Dispatched") && confirmation !== next) { setConfirmation(next); return; }
+    if ((next === "Cancelled" || next === "Dispatched" || next === "Approved" && selected.reviewNote) && confirmation !== next) { setConfirmation(next); return; }
     setSaving(true);
-    const result = await change(selected.id, next, vehicle || suggestedVehicle, next === "Assigned" ? routeId || undefined : undefined);
+    const result = await change(selected.id, next, vehicle || suggestedVehicle, next === "Assigned" ? routeId || undefined : undefined, next === "Approved" && confirmation === "Approved");
     setSaving(false);
     if (!result.ok) { setError(result.message); return; }
     setError(""); setConfirmation(undefined); notify(result.message);
@@ -88,12 +88,13 @@ export function Orders() {
           <option value="">Choose a feasible route automatically</option>{candidateRoutes.map(route => <option value={route.id} key={route.id}>{route.name} · {route.minutes} min</option>)}
         </Select></Field></div>}
         {error && <p className="form-error" role="alert">{error}</p>}
-        {confirmation && <p className="notice">{confirmation === "Dispatched" ? "Confirm simulated dispatch for this approved and assigned order." : "Confirm cancellation. Remaining stock reservations will be released."}</p>}
+        {selected.reviewNote && <p className="notice"><strong>AI review</strong> {selected.reviewNote}</p>}
+        {confirmation && <p className="notice">{confirmation === "Approved" ? "Acknowledge the recommendation before reserving supplies." : confirmation === "Dispatched" ? "Confirm simulated dispatch for this approved and assigned order." : "Confirm cancellation. Remaining stock reservations will be released."}</p>}
         <div className="dialog-actions">
           {selected.status === "Draft" && <Button onClick={() => { const id = selected.id; close(); edit({ kind: "order", id }); }}>Edit draft</Button>}
           {["Blocked", "Replanning required"].includes(selected.status) && <Button onClick={() => { close(); useInterface.getState().showSimulation(true); }}>Review diversion</Button>}
           {transitions[selected.status].filter(next => !selected.stockIssued || next !== "Cancelled").map(next => <Button key={next} variant={next === "Cancelled" ? "danger" : "primary"} onClick={() => void advance(next)} disabled={saving || (next === "Assigned" && !vehicle && !suggestedVehicle)}>
-          {next === "Delivered" && <PackageCheck size={15} />}{confirmation === next ? next === "Cancelled" ? selected.status === "Pending approval" ? "Confirm rejection" : "Confirm cancellation" : "Confirm dispatch"
+          {next === "Delivered" && <PackageCheck size={15} />}{confirmation === next ? next === "Approved" ? "Acknowledge and approve" : next === "Cancelled" ? selected.status === "Pending approval" ? "Confirm rejection" : "Confirm cancellation" : "Confirm dispatch"
             : next === "Cancelled" && selected.status === "Pending approval" ? "Reject proposal" : transitionLabels[next]}
         </Button>)}</div>
       </div>}

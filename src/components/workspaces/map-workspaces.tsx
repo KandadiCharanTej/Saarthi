@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { Badge, Button, DataTable, Detail, Details, Empty, Field, Filter, Modal, PageHeader, Panel, SearchBox, Select } from "@/components/ui/primitives";
 import { OperationsMap } from "@/components/maps/operations-map";
+import { GpsPanel } from "./gps-panel";
 import { layers, mapEntities, routeColors } from "@/components/maps/map-data";
 import { assignedOrder, distanceKm, formatDate, formatNumber, formatTime, percent, routeDistance } from "@/lib/operations";
 import { useInterface } from "@/store/interface";
@@ -31,7 +32,7 @@ export function MapWorkspace() {
       <Panel title="Location intelligence" subtitle="Select an overlay to inspect the shared record">
         <div className="map-details">
           {selected ? <><div className="map-detail-title"><MapPin size={20} /><div><h3>{selected.name}</h3><span>{layers.find(layer => layer.id === selected.type)?.label}</span></div></div>
-            <div className="inline-actions"><Badge>{selected.status}</Badge><Badge tone="amber">Simulated</Badge></div>
+            <div className="inline-actions"><Badge>{selected.status}</Badge><Badge tone={selected.source?.includes("OSRM") ? "teal" : "amber"}>{selected.source ?? "Simulated"}</Badge></div>
             <Details><Detail label="Coordinates"><span className="mono">{selected.location.map(value => value.toFixed(4)).join(", ")}</span></Detail><Detail label="Operational context">{selected.note}</Detail></Details>
             {path && <Link className="button button-secondary" href={path} onClick={() => select(path, selected.id)}>Open linked record <ArrowUpRight size={14} /></Link>}
             <Button variant="ghost" onClick={focus.close}>Clear selection</Button></> :
@@ -64,6 +65,7 @@ export function Fleet() {
       label: "Available for assignment", value: scenario.vehicles.filter(entry => ["Available", "Delivered"].includes(entry.status)).length,
     }, { label: "Fleet utilisation", value: `${percent(engaged, scenario.vehicles.length)}%`, detail: `${engaged} assigned or in transit` },
     { label: "Breakdowns", value: scenario.vehicles.filter(entry => entry.status === "Breakdown").length }]} />
+    <GpsPanel expanded />
     <Panel title={<><span className="panel-icon sky"><Truck size={16} /></span> Fleet positions</>} subtitle="Simulated vehicle positions · Select a marker to open its record" className="map-panel workspace-panel">
       <OperationsMap mode="fleet" selectedId={mapId} onSelect={entry => { setMapId(entry.id); if (entry.type === "vehicles") focus.open(entry.id); }} />
     </Panel>
@@ -109,7 +111,7 @@ export function Routes() {
   return <>
     <PageHeader title="Route Intelligence" description="Compare demonstration corridors and inspect restrictions before reviewing a relief plan." action={
       <Button onClick={() => showSimulation(true)}><GitBranch size={16} /> Open replanning exercise</Button>} />
-    <div className="notice workspace-panel"><MapPin size={17} /> Corridor paths and ETAs are simulated. Use verified routing and field reports for real deliveries.</div>
+    <div className="notice workspace-panel"><MapPin size={17} /> OSRM road estimates and simulated alternatives are checked against exercise closures. Verify field conditions before real travel.</div>
     <Panel title="Corridor comparison" subtitle="Choose a warehouse and relief destination to compare available scenario paths" className="workspace-panel">
       <div className="filter-bar route-filters">
         <Field label="Origin warehouse"><Select value={supplierId} onChange={event => { setOrigin(event.target.value); focus.close(); }}>
@@ -124,7 +126,7 @@ export function Routes() {
           const result = await calculate(supplierId, campId);
           if (result.ok && result.id) focus.open(result.id);
           setPlanning(false);
-        }}><GitBranch size={16} /> {planning ? "Calculating…" : "Calculate simulated routes"}</Button>
+        }}><GitBranch size={16} /> {planning ? "Calculating…" : "Calculate road routes"}</Button>
       </div>
     </Panel>
     <div className="map-workspace-grid workspace-panel">
@@ -132,21 +134,23 @@ export function Routes() {
         onSelect={entry => { const route = scenario.routes.find(candidate => candidate.id === entry.id); if (route) choose(route); }} /></Panel>
       <Panel title="Route options">
         <div className="route-options">{alternatives.map(route => <button key={route.id} type="button" aria-pressed={route.id === selected?.id} onClick={() => choose(route)}>
-          <i style={{ background: routeColors[route.status] }} /><span><strong>{route.name}</strong><small>{routeDistance(route.path).toFixed(1)} km · {route.minutes} min</small></span><Badge>{route.status}</Badge>
+          <i style={{ background: routeColors[route.status] }} /><span><strong>{route.name}</strong><small>{(route.kilometers ?? routeDistance(route.path)).toFixed(1)} km · {route.minutes} min · {route.source === "external" ? "OSRM" : "Simulated"}</small></span><Badge>{route.status}</Badge>
         </button>)}</div>
         {!selected && <Empty title="No exercise route for this pair" detail="Choose a different corridor or clear the origin and destination filters." />}
         {selected && <div className="map-details route-detail"><Details>
           <Detail label="Restriction">{selected.restriction || "None recorded in scenario"}</Detail><Detail label="Simulated risk"><Badge>{selected.risk}</Badge></Detail>
-          <Detail label="Assigned vehicle">{selected.vehicleId ?? "Unassigned"}</Detail><Detail label="Travel estimate">{selected.minutes} min · Simulated</Detail>
+          <Detail label="Assigned vehicle">{selected.vehicleId ?? "Unassigned"}</Detail><Detail label="Travel estimate">{selected.minutes} min · {selected.source === "external" ? "OSRM road geometry" : "Simulated network"}</Detail>
+          <Detail label="Updated">{selected.updated ? `${formatDate(selected.updated)} · ${formatTime(selected.updated)} IST` : "Scenario seed"}</Detail>
         </Details></div>}
       </Panel>
     </div>
     <Panel title="Scenario route register" subtitle="Original, alternative, blocked, and proposed corridors">
       <DataTable headers={["Route", "Status", "Distance", "ETA", "Risk", "Known restriction", "Vehicle"]}>
         {scenario.routes.map(route => <tr key={route.id}><td><button className="record-link" type="button" onClick={() => choose(route)}>{route.name}</button><small className="mono">{route.id}</small></td>
-          <td><Badge>{route.status}</Badge></td><td>{routeDistance(route.path).toFixed(1)} km</td><td>{route.minutes} min</td><td><Badge>{route.risk}</Badge></td>
+          <td><Badge>{route.status}</Badge></td><td>{(route.kilometers ?? routeDistance(route.path)).toFixed(1)} km</td><td>{route.minutes} min</td><td><Badge>{route.risk}</Badge></td>
           <td>{route.restriction}</td><td className="mono">{route.vehicleId ?? "—"}</td></tr>)}
       </DataTable>
     </Panel>
+    <p className="muted mt-2">Road routing by <a href="https://routing.openstreetmap.de/about.html">FOSSGIS / OSRM</a> using OpenStreetMap · <a href="https://www.openstreetmap.org/fixthemap">Report a map issue</a></p>
   </>;
 }

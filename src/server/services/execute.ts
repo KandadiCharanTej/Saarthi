@@ -5,6 +5,9 @@ import { candidateRoutes } from "@/lib/routing";
 import { addAlert, applyRoadRestriction, newAlert, simulate } from "@/lib/simulation";
 import type { OperationalEvent, Scenario } from "@/types/operations";
 import { seedScenario } from "@/server/db/seed";
+import { changeClock, freezePositions } from "@/lib/tracking";
+import { routeFeasible } from "@/lib/routing";
+import type { DeliveryRoute } from "@/types/operations";
 import { operationalCommands, type Result } from "./commands";
 import { nextId, runCoordination } from "./coordination";
 import { changeOrderState } from "./orders";
@@ -34,13 +37,14 @@ function shortageAlerts(before: Scenario, next: Scenario) {
   return next;
 }
 
-export function execute(scenario: Scenario, command: OperationalCommand): Mutation {
+export function execute(scenario: Scenario, command: OperationalCommand, external?: DeliveryRoute[]): Mutation {
   if (command.action === "changeOrder") return changeOrderState(scenario, command.id, command.status, command);
   if (command.action === "runCoordination") return runCoordination(scenario, command.incidentId, command.requestId);
   const fail = (message: string): Mutation => ({ scenario, result: { ok: false, message } });
   const resultFor = (next: Scenario, result: Result, before?: unknown, after?: unknown): Mutation => result.ok
     ? { scenario: audit(next, command, before, after, result), result } : { scenario, result };
   if (command.action === "resetScenario") return resultFor(seedScenario(), success("Demonstration database reset"), undefined, "SafeReach seed restored");
+  if (command.action === "tracking") return resultFor(changeClock(scenario, command.control, command.speed, Date.now()), success(`GPS simulation · ${command.control}`), scenario.tracking, command.control);
   if (command.action === "savePlanning") {
     return resultFor({ ...scenario, planning: command.value }, success("Planning assumptions updated"), scenario.planning, command.value);
   }
@@ -57,12 +61,14 @@ export function execute(scenario: Scenario, command: OperationalCommand): Mutati
     const supplier = inCollection(scenario.suppliers, command.supplierId);
     const camp = inCollection(scenario.camps, command.campId);
     if (!supplier || !camp) return fail("Warehouse or relief camp does not exist.");
-    const routes = candidateRoutes(scenario, supplier.id, camp.id).map(route =>
+    const real = external?.filter(route => route.source === "external" && route.supplierId === supplier.id && route.campId === camp.id && routeFeasible(route, scenario.restrictions));
+    const routes = (real?.length ? real : candidateRoutes(scenario, supplier.id, camp.id)).map(route =>
+      scenario.routes.find(entry => entry.id === route.id) ??
       scenario.routes.find(entry => entry.supplierId === route.supplierId && entry.campId === route.campId &&
         entry.status === route.status && entry.segments?.join("|") === route.segments?.join("|")) ?? route);
     if (!routes.length) return fail("No feasible route exists in the simulated road network.");
     const next = { ...scenario, routes: [...scenario.routes, ...routes.filter(route => !inCollection(scenario.routes, route.id))] };
-    return { ...resultFor(next, success(`${routes.length} simulated route candidates`, routes[0].id), undefined, routes.map(route => route.id)), payload: routes };
+    return { ...resultFor(next, success(`${routes.length} ${real?.length ? "OSRM road" : "simulated"} route candidates`, routes[0].id), undefined, routes.map(route => route.id)), payload: routes };
   }
   if (command.action === "saveRegion") {
     const previous = command.id ? inCollection(scenario.regions, command.id) : undefined;
@@ -113,8 +119,9 @@ export function execute(scenario: Scenario, command: OperationalCommand): Mutati
     return resultFor({ ...scenario, [key[command.entity]]: collection.filter(entry => entry.id !== id) }, success("Record removed", id), previous, null);
   }
   if (command.action === "runSimulation") {
-    const change = simulate(scenario, command.event, command.incidentId ?? operationId);
-    if (change.scenario === scenario) return fail(change.message);
+    const baseline = ["road-block", "vehicle-breakdown", "delivery-delay", "replan"].includes(command.event.type) ? freezePositions(scenario, Date.now()) : scenario;
+    const change = simulate(baseline, command.event, command.incidentId ?? operationId, external);
+    if (change.scenario === baseline) return fail(change.message);
     const createdEvent = change.scenario.events.find(event => !scenario.events.some(previous => previous.id === event.id));
     const result = success(change.message, createdEvent?.entityId);
     const previous = {

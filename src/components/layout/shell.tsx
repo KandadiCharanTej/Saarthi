@@ -123,7 +123,7 @@ export function Shell({ children }: { children: ReactNode }) {
     {mobile && <button className="mobile-backdrop" type="button" aria-label="Close navigation" onClick={() => setMobile(false)} />}
     <aside className="sidebar">
       <div className="sidebar-brand">
-        <Link href="/" className="brand" aria-label="ReliefSwarm AI command centre" onClick={() => { setMobile(false); clearFocus(); }}>
+        <Link href="/" className="brand" title="ReliefSwarm AI" onClick={() => { setMobile(false); clearFocus(); }}>
           <BrandMark /><span className="brand-copy"><strong>ReliefSwarm<span> AI</span></strong><small>OPERATIONS PLATFORM</small></span>
         </Link>
         <IconButton className="mobile-close" label="Close navigation" onClick={() => setMobile(false)}><X size={18} /></IconButton>
@@ -131,8 +131,8 @@ export function Shell({ children }: { children: ReactNode }) {
       <nav className="navigation" aria-label="Main navigation">
         {navigation.map(group => <div className="nav-group" key={group.title}>
           <div className="nav-heading">{group.title}</div>
-          {group.items.map(({ label, path: href, icon: Icon }) => <Link key={href} href={href} title={label} aria-label={label} aria-current={path === href ? "page" : undefined} onClick={() => { setMobile(false); clearFocus(); }}>
-            <Icon size={17} strokeWidth={1.75} /><span>{label}</span>{href === "/alerts" && unread.length > 0 && <small className="nav-count">{unread.length}</small>}
+          {group.items.map(({ label, path: href, icon: Icon }) => <Link key={href} href={href} title={label} aria-current={path === href ? "page" : undefined} onClick={() => { setMobile(false); clearFocus(); }}>
+            <Icon size={17} strokeWidth={1.75} /><span>{label}</span>{href === "/alerts" && unread.length > 0 && <small aria-hidden="true" className="nav-count">{unread.length}</small>}
           </Link>)}
         </div>)}
       </nav>
@@ -150,14 +150,14 @@ export function Shell({ children }: { children: ReactNode }) {
         <span className="top-operational"><i /> {connectionError ? "Reconnecting" : hydrated ? "Database connected" : "Connecting"}</span>
         <div className="top-spacer" />
         <Badge tone="amber"><FlaskConical size={12} /> Demo Mode</Badge>
-        <button className="global-search" type="button" aria-label="Open global search" onClick={() => setSearch(true)}><Search size={16} /><span>Search operations</span><kbd>Ctrl K</kbd></button>
+        <button className="global-search" type="button" title="Search operations" aria-keyshortcuts="Control+K Meta+K" onClick={() => setSearch(true)}><Search size={16} /><span>Search operations</span><kbd aria-hidden="true">Ctrl K</kbd></button>
         {preferences.notifications && <>
           <IconButton className="top-critical" label="Critical alerts" onClick={() => router.push("/alerts?severity=Critical")}><CircleAlert size={18} />{unread.some(alert => alert.severity === "Critical") && <i />}</IconButton>
           <IconButton className="top-notifications" label="Notifications" onClick={() => setInbox(true)}><Bell size={18} />{unread.length > 0 && <i />}</IconButton>
         </>}
         <Clock />
         <div className="profile-wrap">
-          <button type="button" className="profile-button" aria-label="User profile" aria-expanded={profile} onClick={() => setProfile(!profile)}><span>OP</span><ChevronDown size={12} /></button>
+          <button type="button" className="profile-button" aria-label="OP user profile" aria-expanded={profile} onClick={() => setProfile(!profile)}><span>OP</span><ChevronDown size={12} /></button>
           {profile && <div className="profile-menu"><strong>Demo Operator</strong><small>Relief coordination</small><Link href="/settings" onClick={() => setProfile(false)}><Settings2 size={15} /> Settings</Link></div>}
         </div>
         <Button className="top-run" aria-label="Run AI Swarm" variant="primary" onClick={() => { void runSwarm(); clearFocus(); router.push("/swarm"); }}><Zap size={15} /><span>Run AI Swarm</span></Button>

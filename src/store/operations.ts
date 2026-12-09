@@ -16,6 +16,7 @@ interface OperationsStore {
   preferences: Preferences;
   hydrated: boolean;
   revision: number;
+  scope?: string;
   connectionError: string;
   toast: string;
   notify: (message: string) => void;
@@ -28,10 +29,11 @@ interface OperationsStore {
   saveInventory: (id: string, value: Value<"saveInventory">) => Promise<Result>;
   saveVehicle: (value: Value<"saveVehicle">, id?: string) => Promise<Result>;
   createOrder: (value: Value<"createOrder">, id?: string) => Promise<Result>;
-  changeOrder: (id: string, status: OrderStatus, vehicleId?: string, routeId?: string) => Promise<Result>;
+  changeOrder: (id: string, status: OrderStatus, vehicleId?: string, routeId?: string, acknowledgeReview?: boolean) => Promise<Result>;
   markRead: (id?: string) => Promise<Result>;
   runSimulation: (event: SimulationEvent) => Promise<Result>;
   planRoutes: (supplierId: string, campId: string) => Promise<Result>;
+  tracking: (control: "start" | "pause" | "reset" | "speed", speed?: number) => Promise<Result>;
   runCoordination: (incidentId?: string, requestId?: string) => Promise<Result>;
   runSwarm: (incidentId?: string) => Promise<Result>;
   cancelSwarm: (id: string) => Promise<Result>;
@@ -57,11 +59,11 @@ function browserPreferences(): Preferences {
 }
 
 export const useOperations = create<OperationsStore>((set, get) => {
-  function apply(snapshot: { scenario: Scenario; revision: number }) {
-    if (snapshot.revision < get().revision) return;
+  function apply(snapshot: { scenario: Scenario; revision: number; scope?: string }) {
+    if (snapshot.scope === get().scope && snapshot.revision < get().revision) return;
     const preferences = get().hydrated ? get().preferences : browserPreferences();
     const selected = snapshot.scenario.incidents.some(incident => incident.id === preferences.operationId);
-    set({ ...snapshot, preferences: selected ? preferences : { ...preferences, operationId }, hydrated: true, connectionError: "" });
+    set({ ...snapshot, scope: snapshot.scope, preferences: selected ? preferences : { ...preferences, operationId }, hydrated: true, connectionError: "" });
   }
   async function send(command: OperationalCommand, notify = true) {
     const receipt = crypto.randomUUID();
@@ -94,8 +96,8 @@ export const useOperations = create<OperationsStore>((set, get) => {
     notify: toast => set({ toast }),
     sync: () => refreshing ??= (async () => {
       try {
-        const revision = get().revision;
-        const response = await fetch("/api/operations", { cache: "no-store", headers: revision ? { "If-None-Match": `"scenario-${revision}"` } : {} });
+        const { revision, scope } = get();
+        const response = await fetch("/api/operations", { cache: "no-store", headers: revision ? { "If-None-Match": `"scenario-${revision}${scope ? `-${scope}` : ""}"` } : {} });
         if (response.status === 304) { set({ connectionError: "" }); return; }
         if (!response.ok) throw new Error("Shared data unavailable");
         apply(snapshotSchema.parse(await response.json()));
@@ -110,10 +112,11 @@ export const useOperations = create<OperationsStore>((set, get) => {
     saveInventory: (id, value) => send({ action: "saveInventory", id, value }),
     saveVehicle: (value, id) => send({ action: "saveVehicle", value, id }),
     createOrder: (value, id) => send({ action: "createOrder", value, id }),
-    changeOrder: (id, status, vehicleId, routeId) => send({ action: "changeOrder", id, status, vehicleId, routeId }),
+    changeOrder: (id, status, vehicleId, routeId, acknowledgeReview) => send({ action: "changeOrder", id, status, vehicleId, routeId, acknowledgeReview }),
     markRead: id => send({ action: "markRead", id }, false),
     runSimulation: event => send({ action: "runSimulation", event, incidentId: get().preferences.operationId }),
     planRoutes: (supplierId, campId) => send({ action: "planRoutes", supplierId, campId }),
+    tracking: (control, speed) => send({ action: "tracking", control, speed }),
     runCoordination: (incidentId = get().preferences.operationId, requestId) => send({ action: "runCoordination", incidentId, requestId }),
     runSwarm: (incidentId = get().preferences.operationId) => send({ action: "runSwarm", incidentId }),
     cancelSwarm: id => send({ action: "cancelSwarm", id }),

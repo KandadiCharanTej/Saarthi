@@ -27,8 +27,9 @@ function segmentBlocked(a: Coordinates, b: Coordinates, restrictions: RoadRestri
 }
 
 export function routeFeasible(route: DeliveryRoute, restrictions: RoadRestriction[]) {
+  const closures = route.source === "external" ? restrictions.map(row => ({ ...row, segmentId: undefined })) : restrictions;
   return route.status !== "Blocked" && route.path.length >= 2 &&
-    route.path.slice(1).every((point, index) => !segmentBlocked(route.path[index], point, restrictions));
+    route.path.slice(1).every((point, index) => !segmentBlocked(route.path[index], point, closures));
 }
 
 export function findPaths(scenario: Scenario, origin: Coordinates, destination: Coordinates, limit = 2): Path[] {

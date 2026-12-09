@@ -2,6 +2,7 @@ import { getResource, orderContext, orderWeight, requestLevels, reserveStatuses,
 import { rankVehicles } from "@/lib/planning";
 import { bestRoute, routeFeasible } from "@/lib/routing";
 import { addAlert, newAlert } from "@/lib/simulation";
+import { elapsedTime } from "@/lib/tracking";
 import type { DeliveryRoute, OrderStatus, ReliefOrder, Scenario, VehicleStatus } from "@/types/operations";
 import type { Result } from "./commands";
 
@@ -12,7 +13,7 @@ export function orderRef(scenario: Scenario, order: ReliefOrder) {
   return { request, camp, supplier };
 }
 
-export function changeOrderState(scenario: Scenario, id: string, status: OrderStatus, options: { vehicleId?: string; routeId?: string } = {}): OrderChange {
+export function changeOrderState(scenario: Scenario, id: string, status: OrderStatus, options: { vehicleId?: string; routeId?: string; acknowledgeReview?: boolean } = {}): OrderChange {
   const fail = (message: string): OrderChange => ({ scenario, result: { ok: false, message } });
   const order = scenario.orders.find(entry => entry.id === id);
   if (!order) return fail("Relief order does not exist.");
@@ -23,6 +24,7 @@ export function changeOrderState(scenario: Scenario, id: string, status: OrderSt
   if (["Approved", "Assigned", "Dispatched"].includes(status) &&
     (!eligible || !incident || ["Closed", "Contained"].includes(incident.status))) return fail("The incident, warehouse, or destination is unavailable for new dispatch.");
   if (status === "Approved") {
+    if (order.reviewNote && !options.acknowledgeReview) return fail("Read and acknowledge the AI review before approving this proposal.");
     for (const item of order.items) {
       const demand = requestLevels(scenario, request.id, item.resource, id);
       if (item.quantity > demand.remaining - demand.reserved) return fail("Other orders already cover some of the requested units.");
@@ -62,7 +64,7 @@ export function changeOrderState(scenario: Scenario, id: string, status: OrderSt
   const progress = status === "Delivered" ? 100 : status === "Dispatched" ? 0 : order.progress;
   const details = status === "Assigned" && route && vehicle ? `${vehicle.id} · ${orderWeight(order).toFixed(1)} kg · ${route.name}, ${route.minutes} min simulated`
     : status === "Dispatched" ? "Human-confirmed simulated dispatch. Reserved stock issued once."
-    : status === "Approved" ? "Human approval recorded and inventory reserved."
+    : status === "Approved" ? (order.reviewNote ? "Operator acknowledged the AI review, approved the order, and reserved inventory." : "Human approval recorded and inventory reserved.")
     : status === "Cancelled" ? "Order cancelled and unused stock reservations released."
     : "Demonstration update by operator";
   const event = { id: crypto.randomUUID(), title: status, detail: details, time, severity: order.priority, source: "operator" as const, entityId: id,
@@ -71,6 +73,7 @@ export function changeOrderState(scenario: Scenario, id: string, status: OrderSt
     ...order, status, vehicleId: status === "Cancelled" ? undefined : vehicleId, stockIssued: order.stockIssued || status === "Dispatched",
     routeId: route?.id ?? order.routeId, etaMinutes: route?.minutes ?? order.etaMinutes,
     updated: time, progress, history: [...order.history, event],
+    trackingSince: status === "Dispatched" || (status === "In transit" && order.status === "Delayed") ? elapsedTime(scenario, Date.parse(time)) : order.trackingSince,
   };
   const orders = scenario.orders.map(entry => entry.id === id ? updated : entry);
   const routes = route && !scenario.routes.some(entry => entry.id === route?.id) ? [...scenario.routes, route] : scenario.routes;

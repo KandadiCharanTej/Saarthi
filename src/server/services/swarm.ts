@@ -8,6 +8,9 @@ import type { ScenarioRepository } from "@/server/db/repository";
 import { runCoordination } from "./coordination";
 import { geminiConfig, geminiGenerator, recommend, type Generate } from "./gemini";
 import { agentInput, instructions, proposalId, specialists, validateProposals, type Specialist } from "./swarm-agents";
+import { getWeather, weatherRisk } from "./weather";
+import { externalRouting } from "./external-routing";
+import { freezePositions } from "@/lib/tracking";
 
 export const activePhases = ["Queued", "Running", "Analysing", "Coordinating", "Validating", "Replanning"];
 type Trigger = { incidentId: string; reason: string; stages: Specialist[]; key?: string };
@@ -69,6 +72,8 @@ export function triggerFor(command: OperationalCommand, next: Scenario, affected
       incidentId = command.incidentId ?? operationId;
       if (command.event.type === "road-block") stages = routeOnly;
       else if (command.event.type === "vehicle-breakdown") stages = ["fleet", ...routeOnly];
+      else if (command.event.type === "delivery-delay") stages = ["demand", ...routeOnly];
+      else if (command.event.type === "supplier-unavailable") stages = targeted;
       else if (command.event.type === "start-flood") stages = [...specialists];
       else if (["demand-surge", "supplier-shortage", "critical-request"].includes(command.event.type)) stages = ["demand", ...targeted];
       else return;
@@ -109,10 +114,10 @@ export function cancelSwarm(scenario: Scenario, id: string) {
     workflow, "Swarm cancelled", "The operator stopped the workflow before publication."), result: ok("Swarm cancelled.", id) };
 }
 
-export async function executeSwarm(repository: ScenarioRepository, id: string, generate?: Generate) {
+export async function executeSwarm(repository: ScenarioRepository, id: string, generate?: Generate, providerAllowed = true) {
   const config = geminiConfig();
-  let provider = generate ?? geminiGenerator(config);
-  let fallbackReason = provider ? "" : "GEMINI_API_KEY is unset. Deterministic exercise execution.";
+  let provider = providerAllowed ? generate ?? geminiGenerator(config) : undefined;
+  let fallbackReason = provider ? "" : providerAllowed ? "GEMINI_API_KEY is unset. Deterministic exercise execution." : "Public Gemini request budget reached. Deterministic execution.";
   type Update = (scenario: Scenario, workflow: WorkflowRun) => Scenario;
   function write(description: string, update: Update, queued = false) {
     return repository.mutate({ id: randomUUID(), signature: description }, scenario => {
@@ -131,7 +136,14 @@ export async function executeSwarm(repository: ScenarioRepository, id: string, g
   const originalPlan = optimise(initial, workflow.incidentId);
   const canDivert = initial.orders.some(order => ["Blocked", "Replanning required"].includes(order.status) &&
     initial.requests.some(request => request.id === order.requestId && request.incidentId === workflow.incidentId));
-  const diversion = canDivert ? simulate(initial, { type: "replan" }, workflow.incidentId).scenario.comparison : undefined;
+  const affected = canDivert ? initial.orders.find(order => order.status === "Replanning required" &&
+    initial.requests.some(request => request.id === order.requestId && request.incidentId === workflow.incidentId)) : undefined;
+  const request = initial.requests.find(row => row.id === affected?.requestId);
+  const external = affected && request && !generate ? (await externalRouting.plan(initial, affected.supplierId, request.campId,
+    affected.stockIssued ? initial.vehicles.find(row => row.id === affected?.vehicleId)?.location : undefined)).routes.filter(route => route.source === "external") : [];
+  const diversion = canDivert ? simulate(initial, { type: "replan" }, workflow.incidentId, external).scenario.comparison : undefined;
+  const incident = initial.incidents.find(row => row.id === workflow.incidentId)!;
+  const weather = workflow.stages?.includes("weather") && !generate && process.env.NODE_ENV !== "test" ? await getWeather(incident.location) : undefined;
   const stages = workflow.stages as Specialist[];
   const handover: { sender: string; summary: string; payload: unknown }[] = [];
   const budgetEnds = Date.now() + 55_000;
@@ -142,6 +154,12 @@ export async function executeSwarm(repository: ScenarioRepository, id: string, g
       const start = now();
       const executionId = randomUUID();
       const input = agentInput(stage, initial, workflow.incidentId, claimed.revision, originalPlan, handover.slice(-2), diversion);
+      if (stage === "weather" && weather) {
+        const risk = weatherRisk(weather, incident, initial.restrictions.filter(row => row.active).length);
+        input.data.facts.push({ observed: weather.current, forecast: weather.hourly.slice(0, 6), source: weather.state, fetchedAt: weather.fetchedAt, risk });
+        input.tools.push("Read Open-Meteo and operational risk");
+        input.fallback.summary = weather.current ? `Open-Meteo ${weather.state.toLowerCase()}: ${weather.current.temperature_2m}°C, ${weather.current.wind_speed_10m} km/h wind. Operational outlook: ${risk?.level}.` : "Open-Meteo unavailable. Exercise weather bulletin remains the scenario input.";
+      }
       const record: AgentExecution = { id: executionId, agentId: stage, workflowId: id, task: instructions[stage], status: "Running", time: start,
         source: "demonstration", input: `Snapshot #${claimed.revision} · ${input.data.facts.length} evidence records · ${input.data.handover.length} handovers`, output: "", decision: "", tools: input.tools };
       if (!write("start specialist", (scenario, current) => log(setWorkflow({ ...scenario, executions: [...scenario.executions, record] },
@@ -189,8 +207,10 @@ export async function executeSwarm(repository: ScenarioRepository, id: string, g
       const freshPlan = changed ? optimise(scenario, workflow.incidentId) : originalPlan;
       const conflicts = validateProposals(scenario, freshPlan.deliveries);
       const hold = changed ? [] : held;
-      const deliveries = freshPlan.deliveries.filter((_, index) =>
-        !hold.includes(proposalId(index)) && !conflicts.some(conflict => conflict.startsWith(`${proposalId(index)}:`)));
+      const deliveries = freshPlan.deliveries.filter((_, index) => !conflicts.some(conflict => conflict.startsWith(`${proposalId(index)}:`)));
+      const reviewNotes = new Map(freshPlan.deliveries.flatMap((delivery, index) => hold.includes(proposalId(index)) ? [
+        [delivery.vehicle.id, handover.find(entry => entry.sender === "logistics")?.summary ?? "Review the Logistics recommendation before approval."] as const,
+      ] : []));
       const allocated = deliveries.flatMap(delivery => delivery.items).reduce((sum, item) => sum + item.quantity, 0);
       const heldDeliveries = freshPlan.deliveries.filter(delivery => !deliveries.includes(delivery));
       const plan = { ...freshPlan, deliveries, allocated, unfulfilled: freshPlan.totalDemand - allocated,
@@ -210,12 +230,12 @@ export async function executeSwarm(repository: ScenarioRepository, id: string, g
       };
       let next = scenario;
       if (pendingDiversion) {
-        const revised = scenario.comparison && !scenario.comparison.approved && !scenario.comparison.rejected ? { scenario, message: "Diversion already awaiting review." } : simulate(scenario, { type: "replan" }, workflow.incidentId);
+        const revised = scenario.comparison && !scenario.comparison.approved && !scenario.comparison.rejected ? { scenario, message: "Diversion already awaiting review." } : simulate(freezePositions(scenario, Date.now()), { type: "replan" }, workflow.incidentId, external);
         const comparison = revised.scenario.comparison;
         next = setWorkflow({ ...revised.scenario, comparison: comparison ? { ...comparison, workflowId: id } : undefined },
           { ...completed, status: comparison ? "Awaiting approval" : "Replanning required", summary: revised.message });
       } else {
-        const publication = runCoordination(scenario, workflow.incidentId, undefined, { workflow: completed, plan });
+        const publication = runCoordination(scenario, workflow.incidentId, undefined, { workflow: completed, plan, reviewNotes });
         next = publication.result.ok ? publication.scenario
           : setWorkflow(scenario, { ...completed, status: "Partially completed", summary: publication.result.message });
       }

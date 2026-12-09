@@ -3,13 +3,15 @@ import { campSchema, coordinates, incidentSchema, inventorySchema, orderSchema, 
 import { orderStatuses, priorities, resourceIds } from "@/types/operations";
 import type { Scenario } from "@/types/operations";
 
-const id = z.string().trim().min(1).max(100);
+const id = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/);
 export const simulationSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("start-flood") }),
   z.object({ type: z.literal("demand-surge"), requestId: id }),
   z.object({ type: z.literal("road-block"), restrictionId: id }),
   z.object({ type: z.literal("vehicle-breakdown"), vehicleId: id }),
   z.object({ type: z.literal("supplier-shortage"), supplierId: id }),
+  z.object({ type: z.literal("supplier-unavailable"), supplierId: id }),
+  z.object({ type: z.literal("delivery-delay"), orderId: id, minutes: z.number().int().min(1).max(240) }),
   z.object({ type: z.literal("critical-request"), campId: id, incidentId: id }),
   z.object({ type: z.literal("delivery-progress"), orderId: id }),
   z.object({ type: z.literal("replan") }),
@@ -34,11 +36,12 @@ export const commandSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("savePlanning"), value: planningConfigSchema }),
   z.object({ action: z.literal("saveVehicle"), id: optionalId, value: vehicleSchema }),
   z.object({ action: z.literal("createOrder"), id: optionalId, value: orderSchema }),
-  z.object({ action: z.literal("changeOrder"), id, status: z.enum(orderStatuses), vehicleId: optionalId, routeId: optionalId }),
+  z.object({ action: z.literal("changeOrder"), id, status: z.enum(orderStatuses), vehicleId: optionalId, routeId: optionalId, acknowledgeReview: z.boolean().optional() }),
   z.object({ action: z.literal("markRead"), id: optionalId }),
   z.object({ action: z.literal("runSimulation"), event: simulationSchema, incidentId: optionalId }),
   z.object({ action: z.enum(["runSwarm", "pauseSwarm", "tickSwarm", "resetSwarm", "resolveConflict", "resetScenario"]), incidentId: optionalId }),
   z.object({ action: z.literal("cancelSwarm"), id }),
+  z.object({ action: z.literal("tracking"), control: z.enum(["start", "pause", "reset", "speed"]), speed: z.number().int().min(1).max(120).optional() }),
   z.object({ action: z.literal("planRoutes"), supplierId: id, campId: id }),
   z.object({ action: z.literal("saveRestriction"), id: optionalId, value: z.object({
     name: z.string().trim().min(2).max(100), location: coordinates, reason: z.string().trim().min(2).max(250),
@@ -62,6 +65,7 @@ const scenarioShape = z.looseObject({
 });
 export const snapshotSchema = z.object({
   revision: z.number().int().positive(),
+  scope: z.string().optional(),
   scenario: scenarioShape.transform(value => value as unknown as Scenario),
 });
 export const mutationResponse = snapshotSchema.extend({ result: resultSchema, payload: z.unknown().optional(), replayed: z.boolean().optional() });

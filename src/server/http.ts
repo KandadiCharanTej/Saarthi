@@ -1,0 +1,104 @@
+import { createHash, randomBytes } from "node:crypto";
+import { cookies } from "next/headers";
+import { getRepository, ScenarioRepository } from "@/server/db/repository";
+
+export class RequestError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+export const MAX_JSON_BYTES = 48_000;
+export const validEntityId = (id: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(id);
+export const publicDemo = () => process.env.PUBLIC_DEMO === "1" || Boolean(process.env.K_SERVICE);
+
+export function requireSameOrigin(request: Request) {
+  const site = request.headers.get("sec-fetch-site");
+  if (site === "cross-site" || site === "same-site") throw new RequestError(403, "Use a same-origin request.");
+  const origin = request.headers.get("origin");
+  if (!origin) return;
+  const host = request.headers.get("host") ?? new URL(request.url).host;
+  try {
+    const url = new URL(origin);
+    if (url.host === host && (url.protocol === "https:" || url.protocol === "http:")) return;
+  } catch { /* Invalid origin. */ }
+  throw new RequestError(403, "Use a same-origin request.");
+}
+
+export async function readJson(request: Request, limit = MAX_JSON_BYTES): Promise<unknown> {
+  if (request.headers.get("content-type")?.split(";", 1)[0].trim().toLowerCase() !== "application/json") {
+    throw new RequestError(415, "Send application/json.");
+  }
+  if (Number(request.headers.get("content-length")) > limit) throw new RequestError(413, "Request body is too large.");
+  const stream = request.body?.getReader();
+  if (!stream) throw new RequestError(400, "Supply a JSON object.");
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  let raw = "";
+  try {
+    for (;;) {
+      const { done, value } = await stream.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > limit) { void stream.cancel().catch(() => undefined); throw new RequestError(413, "Request body is too large."); }
+      raw += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(raw + decoder.decode());
+  } catch (issue) {
+    if (issue instanceof RequestError) throw issue;
+    throw new RequestError(400, "Malformed JSON request.");
+  } finally { stream.releaseLock(); }
+}
+
+export function createRateLimit(windowMs: number, maximum: number) {
+  const counters = new Map<string, { first: number; count: number }>();
+  return (key: string, time = Date.now()) => {
+    for (const [label, entry] of counters) if (time - entry.first >= windowMs) counters.delete(label);
+    const counter = counters.get(key);
+    if (!counter) { counters.set(key, { first: time, count: 1 }); return true; }
+    if (counter.count >= maximum) return false;
+    counter.count++;
+    return true;
+  };
+}
+const newSessionBudget = createRateLimit(60_000, 12);
+const aiTotalBudget = createRateLimit(60_000, 8);
+const aiSessionBudget = createRateLimit(60_000, 3);
+const mutationsBudget = createRateLimit(60_000, 40);
+const analysisBudget = createRateLimit(60_000, 24);
+const sessionLifetime = 60 * 60 * 1000;
+const maxSessions = 32;
+const cookieName = "reliefswarm-demo";
+interface Session { repository: ScenarioRepository; touched: number }
+const registry = globalThis as typeof globalThis & { safeReachPublicSessions?: Map<string, Session> };
+const sessions = registry.safeReachPublicSessions ??= new Map<string, Session>();
+
+export async function requestSession({ create = true }: { create?: boolean } = {}) {
+  if (!publicDemo()) return { repository: getRepository(), id: "local", scope: undefined };
+  const jar = await cookies();
+  const time = Date.now();
+  for (const [id, session] of sessions) {
+    if (time - session.touched > sessionLifetime) { session.repository.close(); sessions.delete(id); }
+  }
+  const token = jar.get(cookieName)?.value;
+  const current = token ? sessions.get(token) : undefined;
+  if (current && token) {
+    current.touched = time;
+    return { repository: current.repository, id: token, scope: createHash("sha256").update(token).digest("hex").slice(0, 16) };
+  }
+  if (!create) throw new RequestError(409, "Load the Command Centre to start a new demo session.");
+  if (sessions.size >= maxSessions || !newSessionBudget("all", time)) throw new RequestError(429, "Demo sessions are temporarily busy. Try again shortly.");
+  const id = randomBytes(24).toString("base64url");
+  const repository = new ScenarioRepository(":memory:");
+  sessions.set(id, { repository, touched: time });
+  jar.set(cookieName, id, { httpOnly: true, secure: Boolean(process.env.K_SERVICE), sameSite: "lax", path: "/" });
+  return { repository, id, scope: createHash("sha256").update(id).digest("hex").slice(0, 16) };
+}
+
+export function limitMutation(id: string) {
+  if (publicDemo() && !mutationsBudget(id)) throw new RequestError(429, "Too many exercise updates. Wait a minute and retry.");
+}
+export function takeAiBudget(id: string) {
+  return !publicDemo() || (aiSessionBudget(id) && aiTotalBudget("all"));
+}
+export function limitAnalysis(id: string) {
+  if (publicDemo() && !analysisBudget(id)) throw new RequestError(429, "Too many analysis requests. Wait a minute and retry.");
+}

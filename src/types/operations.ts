@@ -46,7 +46,8 @@ export interface ReliefOrder {
   id: string; requestId: string; supplierId: string; vehicleId?: string; items: ItemQuantity[];
   priority: Priority; status: OrderStatus; etaMinutes: number; history: OperationalEvent[];
   routeId?: string; suggestedVehicleId?: string; stockIssued?: boolean; resumeStatus?: "Assigned" | "Dispatched" | "In transit";
-  progress?: number; created?: string; updated?: string; workflowId?: string;
+  progress?: number; trackingSince?: number; created?: string; updated?: string; workflowId?: string;
+  reviewNote?: string;
 }
 export type AgentStatus = "Ready" | "Running" | "Complete" | "Needs review" | "Failed";
 export interface Agent { id: string; name: string; specialty: string; dependencies: string[] }
@@ -63,11 +64,14 @@ export type SimulationEvent =
   | { type: "road-block"; restrictionId: string }
   | { type: "vehicle-breakdown"; vehicleId: string }
   | { type: "supplier-shortage"; supplierId: string }
+  | { type: "supplier-unavailable"; supplierId: string }
+  | { type: "delivery-delay"; orderId: string; minutes: number }
   | { type: "critical-request"; campId: string; incidentId: string }
   | { type: "delivery-progress"; orderId: string }
   | { type: "replan" }
   | { type: "approve-plan" } | { type: "reject-plan" };
-export interface PlanSnapshot { name: string; routeId: string; minutes: number; fulfilment: number; utilisation: number; kilometers?: number; shortage?: number; criticalServed?: number; vehicles?: number }
+export interface PlanSnapshot { name: string; routeId: string; minutes: number; fulfilment: number; utilisation: number; kilometers?: number; shortage?: number; criticalServed?: number; vehicles?: number;
+  resources?: { resource: ResourceId; committed: number; shortage: number }[] }
 export interface RevisedAssignment { orderId: string; routeId: string; vehicleId: string; supplierId?: string; resumeStatus: "Assigned" | "Dispatched" | "In transit" }
 export type WorkflowStatus = "Idle" | "Queued" | "Running" | "Analysing" | "Coordinating" | "Validating" | "Completed" | "Partially completed" | "Failed" | "Awaiting approval" | "Replanning required" | "Replanning" | "Cancelled";
 export interface AgentMessage {
@@ -89,6 +93,8 @@ export interface Scenario {
   orders: ReliefOrder[]; alerts: Alert[]; events: OperationalEvent[];
   executions: AgentExecution[]; swarmStatus: "Ready" | "Running" | "Paused" | "Complete"; swarmCursor: number;
   conflictResolved: boolean; workflows?: WorkflowRun[]; planning?: PlanningConfiguration;
+  weatherRisk?: Record<string, "Normal" | "Advisory" | "Elevated" | "High" | "Critical">;
+  tracking?: { elapsed: number; startedAt?: number; speed: number };
   comparison?: { original: PlanSnapshot; revised: PlanSnapshot; approved: boolean; rejected?: boolean; workflowId?: string; assignments?: RevisedAssignment[]; impacted?: number; unresolved?: string[] };
 }
 export interface Preferences { operationId: string; compact: boolean; notifications: boolean }
